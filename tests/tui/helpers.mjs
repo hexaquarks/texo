@@ -72,7 +72,7 @@ export async function createResume(terminal, name) {
     await terminal.getByText('New resume · Templates').expect();
     await terminal.press('Enter');
     await terminal.getByText('Resume name').expect();
-    await paste(terminal, name);
+    await replaceField(terminal, name);
     await terminal.press('Enter');
     await terminal.getByText('PDF current').expect();
     await terminal.getByText(name).first().expect();

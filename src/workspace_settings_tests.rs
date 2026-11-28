@@ -751,13 +751,17 @@ fn settings_vim_navigation_follows_rows_and_preserves_folder_typing() -> anyhow:
     }
 
     app.begin_folder_change()?;
+    let folder = app.settings.as_ref().unwrap().value();
     for key in ['h', 'j', 'k', 'l'] {
         app.handle_settings_event(
             Event::Key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)),
             screen,
         );
     }
-    assert_eq!(app.settings.as_ref().unwrap().value(), "hjkl");
+    assert_eq!(
+        app.settings.as_ref().unwrap().value(),
+        format!("{folder}hjkl")
+    );
     app.handle_settings_event(
         Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
         screen,
@@ -775,5 +779,44 @@ fn settings_vim_navigation_follows_rows_and_preserves_folder_typing() -> anyhow:
         screen,
     );
     assert!(!app.settings.as_ref().unwrap().folder_open);
+    Ok(())
+}
+
+#[test]
+fn path_completion_in_settings_switches_to_a_matching_folder() -> anyhow::Result<()> {
+    let (directory, mut app) = application()?;
+    app.settings_path = directory.path().join("settings.toml");
+    let target = directory.path().join("Team resumes");
+    std::fs::create_dir(&target)?;
+    std::fs::write(directory.path().join("Team notes.tex"), "")?;
+
+    app.open_settings();
+    app.begin_folder_change()?;
+    let screen = Rect::new(0, 0, 80, 24);
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let prefix = directory.path().join("Team").display().to_string();
+    app.settings.as_mut().unwrap().input.select_all();
+    app.handle_event(Event::Paste(prefix), screen);
+
+    let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height))?;
+    terminal.draw(|frame| app.settings.as_ref().unwrap().draw(frame))?;
+    let rendered = terminal.backend().to_string();
+    assert!(rendered.contains("Team resumes/"));
+    assert!(!rendered.contains("Team notes.tex"));
+
+    app.handle_event(key(KeyCode::Tab), screen);
+
+    let dialog = app.settings.as_ref().unwrap();
+    assert_eq!(dialog.value(), format!("{}/", target.display()));
+    app.handle_event(key(KeyCode::Enter), screen);
+    assert!(app.settings.as_ref().unwrap().confirmation.is_some());
+    app.handle_event(key(KeyCode::Tab), screen);
+    app.handle_event(key(KeyCode::Enter), screen);
+
+    assert_eq!(app.projects.root(), target.canonicalize()?);
+    assert_eq!(
+        Settings::load(&app.settings_path)?.resume_folder,
+        Some(target.canonicalize()?)
+    );
     Ok(())
 }

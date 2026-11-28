@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::dialog_ui::{ButtonFocus, DialogAction, FormLayout, buttons, field};
+use crate::path_completion::{CompletionEvent, PathCompletion, PathField};
 use crate::resume_project::{Project, outputs};
 use anyhow::{Context, Result, ensure};
 use ratatui::{
@@ -11,7 +12,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph},
 };
-use ratatui_textarea::{CursorMove, TextArea};
+use ratatui_textarea::TextArea;
 use texo::theme;
 
 const DIALOG_WIDTH: u16 = 64;
@@ -203,6 +204,8 @@ pub struct ExportDialog {
     pub input: TextArea<'static>,
     pub folder: TextArea<'static>,
     pub context: String,
+    completion: PathCompletion,
+    document: PathBuf,
     focus: ExportControl,
     pub message: String,
     overwrite_path: Option<PathBuf>,
@@ -215,14 +218,15 @@ impl ExportDialog {
         input.set_style(theme::dialog());
         input.set_cursor_line_style(Style::default());
         input.set_cursor_style(Style::default().bg(theme::ACCENT).fg(theme::BACKGROUND));
-        input.move_cursor(CursorMove::End);
+        crate::terminal::move_to_input_end(&mut input);
 
         let directory = project
             .map(|project| project.root.as_path())
             .or_else(|| document.parent());
-        let folder = TextArea::new(vec![crate::workspace::display_path(
+        let mut folder = TextArea::new(vec![crate::workspace::display_path(
             directory.unwrap_or(Path::new(".")),
         )]);
+        crate::terminal::move_to_input_end(&mut folder);
 
         Self {
             input,
@@ -232,6 +236,8 @@ impl ExportDialog {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
+            completion: PathCompletion::default(),
+            document: document.to_path_buf(),
             focus: ExportControl::Filename,
             message: String::new(),
             overwrite_path: None,
@@ -243,7 +249,7 @@ impl ExportDialog {
         self.message.clear();
     }
 
-    pub fn export(&mut self, source: &Path, document: &Path) -> Result<Option<PathBuf>> {
+    pub fn export(&mut self, source: &Path) -> Result<Option<PathBuf>> {
         let filename = self.input.lines().join("");
         ensure!(!filename.trim().is_empty(), "Enter a filename");
         ensure!(
@@ -255,15 +261,10 @@ impl ExportDialog {
 
         let path = self.folder.lines().join("");
         ensure!(!path.trim().is_empty(), "Enter a destination folder");
-        let destination = if let Some(relative) = path.strip_prefix("~/") {
-            PathBuf::from(std::env::var_os("HOME").context("Could not locate home")?).join(relative)
-        } else {
-            document
-                .parent()
-                .context("Document has no directory")?
-                .join(path)
+        let field = PathField::Export {
+            document: &self.document,
         };
-        let destination = destination.join(filename);
+        let destination = field.resolve(&path)?.join(filename);
         ensure!(
             destination
                 .extension()
@@ -306,11 +307,33 @@ impl ExportDialog {
         } else {
             3
         };
-        FormLayout::new(screen, 14, row, self.action_label())
+        FormLayout::with_path_choices(screen, 14, row, self.action_label(), self.completion.rows())
     }
 
     pub fn handle_event(&mut self, event: Event, screen: Rect) -> Option<DialogAction> {
-        let before = (self.folder.lines().join(""), self.input.lines().join(""));
+        let layout = self.layout(screen);
+        let previous_focus = self.focus;
+        let was_folder = self.focus == ExportControl::Folder;
+        let field = PathField::Export {
+            document: &self.document,
+        };
+        if was_folder {
+            match self
+                .completion
+                .handle(&event, field, &mut self.folder, &layout)
+            {
+                CompletionEvent::Edited => {
+                    self.edited();
+                    return None;
+                }
+                CompletionEvent::Handled => return None,
+                CompletionEvent::Pass => {}
+            }
+        }
+
+        let previous_folder = self.folder.lines().join("");
+        let previous_filename = self.input.lines().join("");
+
         match event {
             Event::Key(key) if key.code == KeyCode::Esc => return Some(DialogAction::Cancel),
             Event::Key(key) if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) => {
@@ -375,7 +398,6 @@ impl ExportDialog {
             }
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
                 let position = (mouse.column, mouse.row).into();
-                let layout = self.layout(screen);
                 if layout.row(2, 4).contains(position) {
                     self.focus = ExportControl::Folder;
                 }
@@ -394,7 +416,20 @@ impl ExportDialog {
             }
             _ => {}
         }
-        if before != (self.folder.lines().join(""), self.input.lines().join("")) {
+
+        if previous_focus != self.focus {
+            match self.focus {
+                ExportControl::Folder => crate::terminal::move_to_input_end(&mut self.folder),
+                ExportControl::Filename => crate::terminal::move_to_input_end(&mut self.input),
+                _ => {}
+            }
+        }
+
+        let folder_changed = previous_folder != self.folder.lines().join("");
+        if self.focus == ExportControl::Folder && (!was_folder || folder_changed) {
+            self.completion.refresh(field, &self.folder);
+        }
+        if folder_changed || previous_filename != self.input.lines().join("") {
             self.edited();
         }
         None
@@ -402,7 +437,12 @@ impl ExportDialog {
 
     pub fn draw(&mut self, frame: &mut Frame) {
         let layout = self.layout(frame.area());
-        layout.draw(frame, "Export PDF");
+        self.completion.draw_form(
+            frame,
+            &layout,
+            "Export PDF",
+            self.focus == ExportControl::Folder,
+        );
         frame.render_widget(
             Paragraph::new(self.context.as_str()).style(theme::muted()),
             layout.row(0, 1),
@@ -498,17 +538,23 @@ mod tests {
         fs::write(&destination, "old pdf")?;
 
         let mut dialog = ExportDialog::new(&document, None);
-        assert!(dialog.export(&source, &document)?.is_none());
+        assert!(dialog.export(&source)?.is_none());
         assert_eq!(fs::read_to_string(&destination)?, "old pdf");
 
-        assert_eq!(
-            dialog.export(&source, &document)?,
-            Some(destination.canonicalize()?)
-        );
+        assert_eq!(dialog.export(&source)?, Some(destination.canonicalize()?));
         assert_eq!(fs::read_to_string(destination)?, "new pdf");
         assert_eq!(fs::read_to_string(source)?, "new pdf");
         assert!(!directory.path().join(".texo-exports").exists());
         Ok(())
+    }
+
+    #[test]
+    fn export_opens_with_both_carets_at_the_end_of_their_values() {
+        let dialog = ExportDialog::new(Path::new("/tmp/Équipe/東京/cv.tex"), None);
+        for field in [&dialog.folder, &dialog.input] {
+            assert_eq!(field.cursor(), (0, field.lines()[0].chars().count()));
+            assert!(!field.is_selecting());
+        }
     }
 
     #[test]
@@ -521,7 +567,7 @@ mod tests {
         fs::write(&source, "pdf")?;
         fs::write(directory.path().join("main-export.pdf"), "existing")?;
         let mut dialog = ExportDialog::new(&document, None);
-        assert!(dialog.export(&source, &document)?.is_none());
+        assert!(dialog.export(&source)?.is_none());
 
         let screen = Rect::new(0, 0, 100, 30);
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
@@ -538,7 +584,7 @@ mod tests {
         dialog.handle_event(Event::Paste("../outside.pdf".into()), screen);
         assert!(
             dialog
-                .export(&source, &document)
+                .export(&source)
                 .unwrap_err()
                 .to_string()
                 .contains("folder path")
@@ -547,6 +593,177 @@ mod tests {
             fs::read_to_string(directory.path().join("main-export.pdf"))?,
             "existing"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn path_completion_in_export_uses_the_document_folder_then_tabs_to_filename() -> Result<()> {
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+
+        let directory = tempfile::tempdir()?;
+        let document = directory.path().join("main.tex");
+        let source = directory.path().join("main.pdf");
+        let folder = directory.path().join("Final PDFs");
+        fs::create_dir(&folder)?;
+        fs::create_dir(folder.join("Archive"))?;
+        fs::write(directory.path().join("Final notes.tex"), "")?;
+        fs::write(&source, "finished PDF")?;
+
+        let screen = Rect::new(0, 0, 40, 16);
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let mut dialog = ExportDialog::new(&document, None);
+        dialog.handle_event(key(KeyCode::BackTab), screen);
+        dialog.folder.select_all();
+        dialog.handle_event(Event::Paste("./Fin".into()), screen);
+        dialog.handle_event(key(KeyCode::Tab), screen);
+        assert_eq!(dialog.folder.lines(), &["./Final PDFs/"]);
+        assert_eq!(dialog.completion.rows(), 1);
+
+        dialog.handle_event(key(KeyCode::Tab), screen);
+        assert!(dialog.focus == ExportControl::Filename);
+        assert_eq!(dialog.completion.rows(), 0);
+        assert!(matches!(
+            dialog.handle_event(key(KeyCode::Enter), screen),
+            Some(DialogAction::Submit)
+        ));
+        dialog.export(&source)?;
+        assert_eq!(
+            fs::read_to_string(folder.join("main-export.pdf"))?,
+            "finished PDF"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn choosing_nested_folders_refreshes_visible_children_after_each_selection() -> Result<()> {
+        use ratatui::{
+            Terminal,
+            backend::TestBackend,
+            crossterm::event::{KeyEvent, KeyModifiers, MouseEvent},
+        };
+
+        let root = tempfile::tempdir()?;
+        for folder in [
+            "Reports/Current/January/Final",
+            "Reports/Current/June",
+            "Reports/Shared",
+        ] {
+            fs::create_dir_all(root.path().join(folder))?;
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 28))?;
+        let screen = terminal.backend().buffer().area;
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let mut dialog = ExportDialog::new(&root.path().join("main.tex"), None);
+        dialog.handle_event(key(KeyCode::BackTab), screen);
+        dialog.folder.select_all();
+        dialog.handle_event(Event::Paste("Rep".into()), screen);
+        dialog.handle_event(key(KeyCode::Tab), screen);
+
+        terminal.draw(|frame| dialog.draw(frame))?;
+        let reports = terminal.backend().to_string();
+        assert_eq!(dialog.folder.lines(), &["Reports/"]);
+        assert!(
+            reports.contains("Current/") && reports.contains("Shared/"),
+            "{reports}"
+        );
+        assert!(reports.contains("next field"));
+
+        dialog.handle_event(key(KeyCode::Up), screen);
+        dialog.handle_event(key(KeyCode::Tab), screen);
+        assert!(dialog.handle_event(key(KeyCode::Enter), screen).is_none());
+        terminal.draw(|frame| dialog.draw(frame))?;
+        let current = terminal.backend().to_string();
+        assert_eq!(dialog.folder.lines(), &["Reports/Current/"]);
+        assert!(
+            current.contains("January/") && current.contains("June/"),
+            "{current}"
+        );
+        assert!(!current.contains("Shared/"));
+
+        let menu = dialog.layout(screen).path_menu();
+        let click_january = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: menu.x,
+            row: menu.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(dialog.handle_event(click_january, screen).is_none());
+        terminal.draw(|frame| dialog.draw(frame))?;
+        assert_eq!(dialog.folder.lines(), &["Reports/Current/January/"]);
+        assert!(terminal.backend().to_string().contains("Final/"));
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_folder_suggestions_scroll_four_rows_and_show_distinct_endings() -> Result<()> {
+        use ratatui::{
+            Terminal,
+            backend::TestBackend,
+            crossterm::event::{KeyEvent, KeyModifiers},
+        };
+
+        let root = tempfile::tempdir()?;
+        let prefix = "Senior engineer applications for the infrastructure team";
+        for suffix in ["A", "B", "C", "D", "E", "F"] {
+            fs::create_dir(root.path().join(format!("{prefix} {suffix}")))?;
+        }
+
+        let mut dialog = ExportDialog::new(&root.path().join("main.tex"), None);
+        let mut terminal = Terminal::new(TestBackend::new(38, 22))?;
+        let screen = terminal.backend().buffer().area;
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        dialog.handle_event(key(KeyCode::BackTab), screen);
+        dialog.folder.select_all();
+        dialog.handle_event(key(KeyCode::Char('S')), screen);
+        terminal.draw(|frame| dialog.draw(frame))?;
+        let initial = terminal.backend().to_string();
+        for suffix in [" A/", " B/", " C/", " D/"] {
+            assert!(initial.contains(suffix), "{initial}");
+        }
+        assert!(!initial.contains(" E/"));
+        assert!(initial.contains("Export PDF"));
+
+        for _ in 0..5 {
+            dialog.handle_event(key(KeyCode::Down), screen);
+        }
+        terminal.draw(|frame| dialog.draw(frame))?;
+        let scrolled = terminal.backend().to_string();
+        assert!(scrolled.contains(" E/"));
+        assert!(!scrolled.contains(" A/"));
+
+        assert!(dialog.handle_event(key(KeyCode::Enter), screen).is_none());
+        assert_eq!(dialog.folder.lines(), &[format!("{prefix} E/")]);
+        dialog.handle_event(key(KeyCode::Tab), screen);
+        assert!(dialog.focus == ExportControl::Filename);
+        Ok(())
+    }
+
+    #[test]
+    fn visible_children_allow_export_to_the_typed_directory_before_browsing() -> Result<()> {
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+
+        let root = tempfile::tempdir()?;
+        let document = root.path().join("main.tex");
+        let source = root.path().join("main.pdf");
+        fs::write(&source, "PDF")?;
+        fs::create_dir_all(root.path().join("Exports/Archive"))?;
+
+        let mut dialog = ExportDialog::new(&document, None);
+        let screen = Rect::new(0, 0, 80, 24);
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        dialog.handle_event(key(KeyCode::BackTab), screen);
+        dialog.folder.select_all();
+        dialog.handle_event(Event::Paste("Exports/".into()), screen);
+        assert_eq!(dialog.completion.rows(), 1);
+
+        assert!(matches!(
+            dialog.handle_event(key(KeyCode::Enter), screen),
+            Some(DialogAction::Submit)
+        ));
+        let published = dialog.export(&source)?;
+        let expected = root.path().join("Exports/main-export.pdf");
+        assert_eq!(published, Some(expected.canonicalize()?));
         Ok(())
     }
 

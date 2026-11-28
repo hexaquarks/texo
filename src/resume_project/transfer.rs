@@ -28,7 +28,7 @@ impl ImportPlan {
 
         if path.is_file() {
             ensure!(
-                path.extension().is_some_and(|extension| extension == "tex"),
+                super::has_tex_extension(&path),
                 "Choose a .tex file or project folder"
             );
 

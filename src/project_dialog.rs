@@ -12,6 +12,7 @@ use texo::{preview::Preview, theme};
 use crate::{
     actions::Action,
     dialog_ui::{ButtonFocus, DialogAction, FormLayout, buttons, field},
+    path_completion::{CompletionEvent, PathCompletion, PathField},
     resume_project::{ImportPlan, Project, TRASH_DIRECTORY},
     resume_templates::ResumeTemplate,
     template_gallery::TemplateGallery,
@@ -32,6 +33,7 @@ pub struct ProjectDialog {
     pub deletion_target: Option<Project>,
     pub name: TextArea<'static>,
     pub source: TextArea<'static>,
+    completion: PathCompletion,
     focus: Control,
     gallery: Option<TemplateGallery>,
     context: String,
@@ -55,17 +57,21 @@ impl ProjectDialog {
             _ => "New resume".into(),
         };
         let mut name = TextArea::new(vec![name]);
-        name.select_all();
         let mut source = TextArea::new(vec![
             loose
                 .map(crate::workspace::display_path)
                 .unwrap_or_default(),
         ]);
-        source.select_all();
         for input in [&mut name, &mut source] {
+            crate::terminal::move_to_input_end(input);
             input.set_style(theme::dialog());
             input.set_cursor_line_style(theme::dialog());
             input.set_selection_style(theme::dialog().bg(theme::SELECTION));
+        }
+
+        let mut completion = PathCompletion::default();
+        if matches!(action, Action::ImportResume) {
+            completion.refresh(PathField::Import, &source);
         }
 
         Self {
@@ -75,6 +81,7 @@ impl ProjectDialog {
                 .cloned(),
             name,
             source,
+            completion,
             focus: match action {
                 Action::DeleteResume | Action::ReloadSource | Action::RecoverSource => {
                     Control::Cancel
@@ -169,7 +176,13 @@ impl ProjectDialog {
             Control::Source | Control::Name => 3,
             _ => 0,
         };
-        FormLayout::new(screen, self.content_rows(), focus_row, self.action_label())
+        FormLayout::with_path_choices(
+            screen,
+            self.content_rows(),
+            focus_row,
+            self.action_label(),
+            self.completion.rows(),
+        )
     }
 
     pub fn selected_template(&self) -> Option<&'static ResumeTemplate> {
@@ -191,10 +204,28 @@ impl ProjectDialog {
             return match gallery.handle_event(event, screen) {
                 Some(DialogAction::Submit) => {
                     self.focus = Control::Name;
+                    crate::terminal::move_to_input_end(&mut self.name);
                     None
                 }
                 action => action,
             };
+        }
+
+        let layout = self.layout(screen);
+        let previous_focus = self.focus;
+        let was_source = self.focus == Control::Source;
+        if was_source {
+            match self
+                .completion
+                .handle(&event, PathField::Import, &mut self.source, &layout)
+            {
+                CompletionEvent::Edited => {
+                    self.error.clear();
+                    return None;
+                }
+                CompletionEvent::Handled => return None,
+                CompletionEvent::Pass => {}
+            }
         }
 
         match event {
@@ -257,14 +288,19 @@ impl ProjectDialog {
                 }
             }
             Event::Key(key) => {
-                self.input().input(key);
+                let edited = self.input().input(key);
+                if edited && was_source {
+                    self.completion.refresh(PathField::Import, &self.source);
+                }
             }
             Event::Paste(text) if matches!(self.focus, Control::Source | Control::Name) => {
                 self.input().insert_str(text.replace(['\n', '\r'], ""));
+                if was_source {
+                    self.completion.refresh(PathField::Import, &self.source);
+                }
             }
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
                 let position = Position::new(mouse.column, mouse.row);
-                let layout = self.layout(screen);
                 for (index, area) in layout.buttons.iter().enumerate() {
                     if area.contains(position) {
                         return Some(if index == 0 {
@@ -299,6 +335,17 @@ impl ProjectDialog {
             }
             _ => {}
         }
+
+        if previous_focus != self.focus {
+            match self.focus {
+                Control::Source => {
+                    crate::terminal::move_to_input_end(&mut self.source);
+                    self.completion.refresh(PathField::Import, &self.source);
+                }
+                Control::Name => crate::terminal::move_to_input_end(&mut self.name),
+                _ => {}
+            }
+        }
         None
     }
 
@@ -313,13 +360,18 @@ impl ProjectDialog {
     }
 
     pub fn review_import(&mut self) {
+        self.completion = PathCompletion::default();
         self.focus = Control::Choices;
     }
 
     pub fn edit_import(&mut self) {
         self.plan = None;
         self.selection.select(Some(0));
-        self.focus = Control::Source;
+        if self.focus != Control::Source {
+            self.focus = Control::Source;
+            crate::terminal::move_to_input_end(&mut self.source);
+        }
+        self.completion.refresh(PathField::Import, &self.source);
     }
 
     pub fn draw(&mut self, frame: &mut Frame, preview: &Preview) {
@@ -348,7 +400,8 @@ impl ProjectDialog {
             );
             format!("Template · {}", template.name).into()
         } else {
-            layout.draw(frame, title);
+            self.completion
+                .draw_form(frame, &layout, title, self.focus == Control::Source);
 
             if matches!(self.action, Action::ImportResume) {
                 "Choose a .tex file or a project folder.".into()

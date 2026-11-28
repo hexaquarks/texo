@@ -57,7 +57,6 @@ impl LabelDialog {
         name.set_style(theme::dialog());
         name.set_cursor_line_style(Style::default());
         name.set_selection_style(Style::default().bg(theme::SELECTION));
-        name.select_all();
 
         let color_index = label
             .and_then(|label| {
@@ -129,6 +128,7 @@ impl LabelDialog {
     }
 
     pub fn handle_event(&mut self, event: Event, screen: Rect) -> LabelResult {
+        let was_editing_name = self.custom && !self.color_focused;
         match event {
             Event::Key(key) if key.code == KeyCode::Esc => {
                 if self.custom {
@@ -218,6 +218,9 @@ impl LabelDialog {
             _ => {}
         }
 
+        if self.custom && !self.color_focused && !was_editing_name {
+            crate::terminal::move_to_input_end(&mut self.name);
+        }
         LabelResult::Continue
     }
 
@@ -248,6 +251,7 @@ impl LabelDialog {
         match self.selection.selected().unwrap_or(NO_LABEL_INDEX) {
             NO_LABEL_INDEX => LabelResult::Apply(None),
             index if index == self.choices.len() + 1 => {
+                crate::terminal::move_to_input_end(&mut self.name);
                 self.custom = true;
                 self.color_focused = false;
                 LabelResult::Continue

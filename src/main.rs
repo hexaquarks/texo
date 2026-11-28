@@ -11,6 +11,7 @@ mod history;
 mod keybindings;
 mod label_dialog;
 mod login;
+mod path_completion;
 mod project_dialog;
 mod projects;
 mod proposal;

@@ -13,7 +13,7 @@ async function manifestAt(document) {
 
 async function changeName(terminal, command, name) {
     await action(terminal, command.replace(' resume', ''));
-    await paste(terminal, name);
+    await replaceField(terminal, name);
     await terminal.press('Enter');
     await terminal.getByText(command).expect({ not: true });
     await terminal.getByText(name).first().expect();
@@ -117,9 +117,9 @@ test('duplicate resumes keep PDF assets and export only the edited variant', asy
 async function importResume(terminal, path, name) {
     await prefix(terminal, 'i');
     await terminal.getByText('Choose a .tex file').expect();
-    await paste(terminal, path);
+    await replaceField(terminal, path);
     await terminal.getByText('Imported resume').click();
-    await paste(terminal, name);
+    await replaceField(terminal, name);
     await terminal.press('Enter');
 
     await terminal.getByText('Choose the TeX entrypoint').expect();
@@ -180,6 +180,13 @@ test('labels validate custom input, persist, reuse choices, and can be removed',
         await restart();
         await terminal.getByText('Backend').first().expect();
         await action(terminal, 'Change label');
+        await terminal.getByText('Custom…').click();
+        await terminal.write(' QA');
+        await terminal.getByText('Backend QA').expect();
+        await terminal.press('Home', 'Tab', 'Shift+Tab');
+        await terminal.write('s');
+        await terminal.getByText('Backend QAs').expect();
+        await terminal.press('Escape');
         await terminal.getByText('No label').click();
         await terminal.getByText('Resume label').expect({ not: true });
         assert.doesNotMatch(await manifestAt(document), /\[label\]/);
@@ -338,7 +345,7 @@ test('settings reject unavailable folders, switch workspaces, and persist mode a
         await terminal.getByText('Apply changes').click();
         await prefix(terminal, 's');
         await terminal.getByText('Change…').click();
-        await paste(terminal, join(root, 'missing'));
+        await replaceField(terminal, join(root, 'missing'));
         await terminal.press('Enter');
         await terminal.getByText('Choose an existing folder').expect();
         assert.equal(await readFile(document, 'utf8'), saved);

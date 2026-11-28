@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ARTIFACTS, RESUME, createResume, documentPath, paste, prefix, withTexo } from './helpers.mjs';
+import { ARTIFACTS, RESUME, createResume, documentPath, paste, prefix, replaceField, withTexo } from './helpers.mjs';
 
 test('grouped preferences stage toggles and protect work across apply and cancel', async () => {
     await withTexo('grouped-settings', async ({ terminal, root, workspace }) => {
@@ -47,7 +47,7 @@ test('workspace switch defaults to cancel and names only actual session loss', a
         await mkdir(destination);
         await prefix(terminal, 's');
         await terminal.getByText('Change…').click();
-        await paste(terminal, destination);
+        await replaceField(terminal, destination);
         await terminal.press('Enter');
         await terminal.getByText('This discards: unsaved text.').expect();
         await terminal.getByText('Switch & discard').expect();

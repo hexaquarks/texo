@@ -198,12 +198,8 @@ pub fn resume_folder(input: &str) -> Result<PathBuf> {
     let input = input.trim();
     ensure!(!input.is_empty(), "Enter a resume folder");
     ensure!(!input.contains(['\r', '\n']), "Enter a single folder path");
-    let path = if input == "~" || input.starts_with("~/") {
-        let home = directories::BaseDirs::new().context("Could not locate your home folder")?;
-        home.home_dir().join(input.strip_prefix("~/").unwrap_or(""))
-    } else {
-        std::env::current_dir()?.join(input)
-    };
+
+    let path = crate::path_completion::PathField::Workspace.resolve(input)?;
     let path = path.canonicalize().context("Choose an existing folder")?;
     ensure!(path.is_dir(), "Choose a folder, not a file");
     Ok(path)

@@ -402,7 +402,7 @@ impl App {
             return;
         };
 
-        match dialog.export(source, &self.session.editor.path) {
+        match dialog.export(source) {
             Ok(Some(path)) => {
                 self.session.status = format!("Exported {}", path.display());
                 self.export = None;
@@ -554,14 +554,7 @@ impl App {
             Action::ImportResume => {
                 if dialog.plan.is_none() {
                     let source = dialog.source.lines().join("");
-                    let path = if let Some(relative) = source.strip_prefix("~/") {
-                        directories::BaseDirs::new()
-                            .ok_or_else(|| anyhow::anyhow!("Could not locate home"))?
-                            .home_dir()
-                            .join(relative)
-                    } else {
-                        PathBuf::from(source.trim())
-                    };
+                    let path = crate::path_completion::PathField::Import.resolve(&source)?;
                     let plan = ImportPlan::inspect(&path)?;
                     dialog.plan = Some(plan);
                     dialog.review_import();

@@ -9,6 +9,11 @@ fn press(app: &mut App, code: KeyCode) {
     app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)), SCREEN);
 }
 
+fn replace_project_field(app: &mut App, value: String) {
+    app.project_dialog.as_mut().unwrap().input().select_all();
+    app.handle_event(Event::Paste(value), SCREEN);
+}
+
 fn rendered_dialog(app: &mut App) -> anyhow::Result<String> {
     let mut terminal = Terminal::new(TestBackend::new(SCREEN.width, SCREEN.height))?;
     terminal.draw(|frame| {
@@ -76,7 +81,7 @@ fn creating_from_a_template_preserves_the_previous_resume_draft() -> anyhow::Res
     app.open_project_dialog(Action::NewResume);
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Enter);
-    app.handle_event(Event::Paste("Template draft".into()), SCREEN);
+    replace_project_field(&mut app, "Template draft".into());
     press(&mut app, KeyCode::Enter);
     app.session.job = None;
 
@@ -151,6 +156,7 @@ fn failed_import_returns_to_editable_fields_and_reinspects_the_source() -> anyho
 
         app.open_project_dialog(Action::ImportResume);
         let dialog = app.project_dialog.as_mut().unwrap();
+        dialog.source.select_all();
         dialog.source.insert_str(source.path().to_string_lossy());
         dialog.name.select_all();
         dialog.name.delete_next_char();
@@ -206,11 +212,14 @@ fn import_dialog_reports_missing_sources_and_can_be_cancelled_without_changes() 
     let original_path = app.session.editor.path.clone();
     let original_text = app.session.editor.source();
     app.open_project_dialog(Action::ImportResume);
-    app.project_dialog
-        .as_mut()
-        .unwrap()
-        .source
-        .insert_str(workspace.path().join("missing.tex").to_string_lossy());
+    replace_project_field(
+        &mut app,
+        workspace
+            .path()
+            .join("missing.tex")
+            .to_string_lossy()
+            .into_owned(),
+    );
     press(&mut app, KeyCode::Enter);
 
     assert!(app.project_dialog.as_ref().unwrap().plan.is_none());
@@ -231,11 +240,7 @@ fn import_entrypoint_picker_shows_choices_and_bounds_navigation() -> anyhow::Res
         std::fs::write(source.path().join(name), crate::editor::STARTER_DOCUMENT)?;
     }
     app.open_project_dialog(Action::ImportResume);
-    app.project_dialog
-        .as_mut()
-        .unwrap()
-        .source
-        .insert_str(source.path().to_string_lossy());
+    replace_project_field(&mut app, source.path().to_string_lossy().into_owned());
     press(&mut app, KeyCode::Enter);
 
     let screen = rendered_dialog(&mut app)?;
@@ -278,7 +283,7 @@ fn rename_and_duplicate_preserve_unsaved_original_and_copy_supporting_assets() -
 
     app.perform_action(Action::RenameResume);
     assert!(rendered_dialog(&mut app)?.contains("Rename resume"));
-    app.handle_event(Event::Paste("Renamed".into()), SCREEN);
+    replace_project_field(&mut app, "Renamed".into());
     press(&mut app, KeyCode::Enter);
     assert!(app.project_dialog.is_none());
     assert_eq!(Project::load(&original.root)?.manifest.name, "Renamed");
@@ -396,7 +401,7 @@ fn rename_preserves_label_changes_made_after_the_dialog_was_opened() -> anyhow::
     let label = ResumeLabel::new("Backend", LabelColor::Teal)?;
     Project::load(&original.root)?.set_label(Some(label.clone()))?;
 
-    app.handle_event(Event::Paste("Renamed".into()), SCREEN);
+    replace_project_field(&mut app, "Renamed".into());
     press(&mut app, KeyCode::Enter);
 
     let saved = Project::load(&original.root)?;
@@ -418,7 +423,7 @@ fn rename_does_not_overwrite_an_externally_corrupted_manifest() -> anyhow::Resul
     app.open_project_dialog(Action::RenameResume);
     let manifest = project.root.join(resume_project::MANIFEST_FILE);
     std::fs::write(&manifest, "external unfinished edit")?;
-    app.handle_event(Event::Paste("Renamed".into()), SCREEN);
+    replace_project_field(&mut app, "Renamed".into());
     press(&mut app, KeyCode::Enter);
 
     assert_eq!(
@@ -540,7 +545,7 @@ fn single_file_import_requires_review_and_can_return_to_fields() -> anyhow::Resu
         crate::editor::STARTER_DOCUMENT,
     )?;
     app.open_project_dialog(Action::ImportResume);
-    app.handle_event(Event::Paste(source.path().display().to_string()), SCREEN);
+    replace_project_field(&mut app, source.path().display().to_string());
     press(&mut app, KeyCode::Enter);
     assert!(app.projects.catalog.projects.is_empty());
     assert!(rendered_dialog(&mut app)?.contains("Choose the TeX entrypoint"));
@@ -646,5 +651,68 @@ fn deleting_the_last_resume_keeps_loose_files_and_rejects_a_changed_target() -> 
     assert!(app.session.rendered_pdf.is_none());
     assert!(app.projects.catalog.projects.is_empty());
     assert_eq!(std::fs::read_to_string(loose)?, "Loose source");
+    Ok(())
+}
+
+#[test]
+fn path_completion_in_import_routes_menu_keys_before_reviewing_the_chosen_file()
+-> anyhow::Result<()> {
+    let (_workspace, mut app) = application()?;
+    let source = tempfile::tempdir_in(".")?;
+    for filename in ["Ada draft.tex", "Ada final.tex", "Ada notes.txt"] {
+        std::fs::write(
+            source.path().join(filename),
+            crate::editor::STARTER_DOCUMENT,
+        )?;
+    }
+
+    let relative = source.path().strip_prefix(std::env::current_dir()?)?;
+    let prefix = format!("./{}/Ada ", relative.display());
+    app.open_project_dialog(Action::ImportResume);
+    replace_project_field(&mut app, prefix.clone());
+    press(&mut app, KeyCode::Home);
+
+    let menu = rendered_dialog(&mut app)?;
+    assert!(menu.contains("Ada draft.tex"));
+    assert!(menu.contains("Ada final.tex"));
+    assert!(!menu.contains("Ada notes.txt"));
+
+    // Editing while browsing filters the suggestions and keeps typing in the source field.
+    press(&mut app, KeyCode::End);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('f'));
+    let narrowed = rendered_dialog(&mut app)?;
+    assert!(narrowed.contains("Ada final.tex"));
+    assert!(!narrowed.contains("Ada draft.tex"));
+
+    press(&mut app, KeyCode::Backspace);
+    assert!(rendered_dialog(&mut app)?.contains("Ada draft.tex"));
+
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(
+        app.project_dialog.as_ref().unwrap().source.lines(),
+        std::slice::from_ref(&prefix)
+    );
+    assert!(!rendered_dialog(&mut app)?.contains("Ada final.tex"));
+
+    // Tab leaves a dismissed list. Returning to the source shows its matches again.
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::BackTab);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    let dialog = app.project_dialog.as_ref().unwrap();
+    assert!(dialog.plan.is_none());
+    assert_eq!(dialog.source.lines(), &[format!("{prefix}final.tex")]);
+
+    press(&mut app, KeyCode::Enter);
+    assert!(rendered_dialog(&mut app)?.contains("Choose the TeX entrypoint"));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.session.editor.path.file_name().unwrap(),
+        "Ada final.tex"
+    );
     Ok(())
 }
