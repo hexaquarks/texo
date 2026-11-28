@@ -46,12 +46,14 @@ jobs:
         run: cargo fmt --check
 
       - name: Run tests with coverage
+        # Measure raster zoom latency separately from instrumented tests on shared runners.
         run: >-
           cargo llvm-cov --locked --all-targets --lcov
           --output-path target/lcov.info
           -- --include-ignored --test-threads=1
           --skip live_dummy_edit_latency
           --skip live_agent_latency_comparison
+          --skip high_resolution_zoom_prepares_within_interactive_budget
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
