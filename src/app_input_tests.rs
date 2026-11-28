@@ -305,7 +305,10 @@ fn plain_q_quits_navigation_panes_but_remains_text_in_inputs() -> anyhow::Result
     let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     app.handle_event(enter, area);
     assert!(!app.handle_event(Event::Key(key), area));
-    assert_eq!(app.project_dialog.as_ref().unwrap().name.lines(), &["q"]);
+    assert_eq!(
+        app.project_dialog.as_ref().unwrap().name.lines(),
+        &["New resumeq"]
+    );
     Ok(())
 }
 
@@ -1550,15 +1553,22 @@ fn vim_menu_navigation_leaves_editable_fields_and_document_untouched() -> anyhow
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('k'));
-    assert_eq!(app.project_dialog.as_ref().unwrap().name.lines(), &["jk"]);
+    assert_eq!(
+        app.project_dialog.as_ref().unwrap().name.lines(),
+        &["New resumejk"]
+    );
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
 
     app.open_settings();
     app.begin_folder_change()?;
+    let folder = app.settings.as_ref().unwrap().value();
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('k'));
-    assert_eq!(app.settings.as_ref().unwrap().value(), "jk");
+    assert_eq!(
+        app.settings.as_ref().unwrap().value(),
+        format!("{folder}jk")
+    );
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
 

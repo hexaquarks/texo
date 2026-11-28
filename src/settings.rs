@@ -13,6 +13,7 @@ use texo::theme;
 use crate::{
     config::{EditingMode, EditorPreferences},
     dialog_ui::{ButtonFocus, FormLayout, buttons, field},
+    path_completion::{CompletionEvent, PathCompletion, PathField},
 };
 
 const DIALOG_WIDTH: u16 = 76;
@@ -96,6 +97,7 @@ pub struct SettingsDialog {
     pub reload_folder: bool,
     pub focus: SettingsControl,
     root: PathBuf,
+    completion: PathCompletion,
     folder_focus: FolderControl,
 }
 
@@ -105,7 +107,6 @@ impl SettingsDialog {
         input.set_style(theme::dialog());
         input.set_cursor_line_style(theme::dialog());
         input.set_selection_style(theme::dialog().bg(theme::SELECTION));
-        input.select_all();
         Self {
             input,
             error: String::new(),
@@ -119,6 +120,7 @@ impl SettingsDialog {
             reload_folder: false,
             focus: SettingsControl::Mode,
             root: root.to_path_buf(),
+            completion: PathCompletion::default(),
             folder_focus: FolderControl::Destination,
         }
     }
@@ -139,6 +141,8 @@ impl SettingsDialog {
     }
 
     pub fn begin_folder_change(&mut self) {
+        crate::terminal::move_to_input_end(&mut self.input);
+        self.completion.refresh(PathField::Workspace, &self.input);
         self.folder_open = true;
         self.confirmation = None;
         self.folder_focus = FolderControl::Destination;
@@ -146,6 +150,7 @@ impl SettingsDialog {
     }
 
     pub fn confirm_folder(&mut self, destination: PathBuf, losses: Vec<&'static str>) {
+        self.completion = PathCompletion::default();
         self.confirmation = Some(FolderConfirmation {
             destination,
             input: self.value(),
@@ -331,14 +336,32 @@ impl SettingsDialog {
     }
 
     fn folder_layout(&self, screen: Rect) -> FormLayout {
-        FormLayout::new(screen, 12, 3, self.folder_action())
+        FormLayout::with_path_choices(screen, 12, 3, self.folder_action(), self.completion.rows())
     }
 
-    fn folder_buttons(&self, screen: Rect) -> [Rect; 2] {
-        self.folder_layout(screen).buttons
+    fn folder_edited(&mut self) {
+        self.confirmation = None;
+        self.reload_folder = false;
+        self.error.clear();
     }
 
     fn handle_folder_event(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        let layout = self.folder_layout(screen);
+        let was_destination = self.folder_focus == FolderControl::Destination;
+        if was_destination {
+            match self
+                .completion
+                .handle(&event, PathField::Workspace, &mut self.input, &layout)
+            {
+                CompletionEvent::Edited => {
+                    self.folder_edited();
+                    return None;
+                }
+                CompletionEvent::Handled => return None,
+                CompletionEvent::Pass => {}
+            }
+        }
+
         match event {
             Event::Key(key) if key.code == KeyCode::Esc => {
                 self.folder_open = false;
@@ -380,10 +403,10 @@ impl SettingsDialog {
             Event::Key(key) if key.code == KeyCode::Enter => return self.activate_folder_control(),
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
                 let position = (mouse.column, mouse.row).into();
-                if self.folder_layout(screen).row(3, 3).contains(position) {
+                if layout.row(3, 3).contains(position) {
                     self.folder_focus = FolderControl::Destination;
                 }
-                for (index, button) in self.folder_buttons(screen).into_iter().enumerate() {
+                for (index, button) in layout.buttons.into_iter().enumerate() {
                     if button.contains(position) {
                         self.folder_focus = FOLDER_CONTROLS[index + 1];
                         return self.activate_folder_control();
@@ -391,25 +414,32 @@ impl SettingsDialog {
                 }
             }
             Event::Key(key) if self.folder_focus == FolderControl::Destination => {
-                let before = self.value();
-                self.input.input(key);
-                if self.value() != before {
-                    self.confirmation = None;
-                    self.reload_folder = false;
-                    self.error.clear();
+                if self.input.input(key) {
+                    self.completion.refresh(PathField::Workspace, &self.input);
+                    self.folder_edited();
                 }
             }
             Event::Paste(text) if self.folder_focus == FolderControl::Destination => {
-                if text.trim().contains(['\n', '\r']) {
+                // Accept a path copied with a newline. Preserve spaces when pasting part of a name.
+                let path = if text.contains(['\n', '\r']) {
+                    text.trim()
+                } else {
+                    &text
+                };
+                if path.contains(['\n', '\r']) {
                     self.error = "Enter a single folder path".into();
                 } else {
-                    self.input.insert_str(text.trim());
-                    self.confirmation = None;
-                    self.reload_folder = false;
-                    self.error.clear();
+                    self.input.insert_str(path);
+                    self.completion.refresh(PathField::Workspace, &self.input);
+                    self.folder_edited();
                 }
             }
             _ => {}
+        }
+
+        if !was_destination && self.folder_focus == FolderControl::Destination {
+            crate::terminal::move_to_input_end(&mut self.input);
+            self.completion.refresh(PathField::Workspace, &self.input);
         }
         None
     }
@@ -567,7 +597,12 @@ impl SettingsDialog {
 
     fn draw_folder(&self, frame: &mut Frame) {
         let layout = self.folder_layout(frame.area());
-        layout.draw(frame, "Switch resume folder");
+        self.completion.draw_form(
+            frame,
+            &layout,
+            "Switch resume folder",
+            self.folder_focus == FolderControl::Destination,
+        );
         frame.render_widget(
             Paragraph::new("Choose another resume folder.").style(theme::muted()),
             layout.row(0, 1),

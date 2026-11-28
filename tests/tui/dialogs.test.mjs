@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-    ARTIFACTS, RESUME, action, createResume, documentPath, exportDestination, paste, prefix, withTexo,
+    ARTIFACTS, RESUME, action, createResume, documentPath, exportDestination, paste, prefix, replaceField, withTexo,
 } from './helpers.mjs';
 
 test('project dialogs share visible controls and preserve work when cancelled', async () => {
@@ -88,7 +88,7 @@ test('project dialogs share visible controls and preserve work when cancelled', 
         await prefix(terminal, 'i');
         await paste(terminal, source);
         await terminal.press('Tab');
-        await paste(terminal, 'Imported');
+        await replaceField(terminal, 'Imported');
         await terminal.waitIdle();
         await terminal.screenshot(join(ARTIFACTS, 'dialog-import.png'));
         await terminal.getByText('Review import').click();
@@ -108,4 +108,48 @@ test('project dialogs share visible controls and preserve work when cancelled', 
         await terminal.press('Escape');
         await terminal.getByText('Terminal workflow resume.').expect();
     }, { env: { NO_COLOR: '' } });
+});
+
+test('export fields append on first focus and refocus while arrow keys still edit in place', async () => {
+    await withTexo('export-field-caret', async ({ terminal }) => {
+        await createResume(terminal, 'Portfolio');
+        await prefix(terminal, 'e');
+        await terminal.getByText('resumes/portfolio').expect();
+        await terminal.write('2');
+        await terminal.getByText('Portfolio-export.pdf2').expect();
+        await terminal.press('Backspace');
+
+        await terminal.press('Shift+Tab');
+        await terminal.write('/Applications');
+        await terminal.getByText('portfolio/Applications').expect();
+        await replaceField(terminal, './Applications');
+        await terminal.press('Left', 'Delete');
+        await terminal.getByText('./Application ').expect();
+
+        await terminal.press('Home', 'Tab', 'Shift+Tab');
+        await terminal.write('-2026');
+        await terminal.getByText('./Application-2026').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'export-field-caret.png'));
+    }, { env: { NO_COLOR: '' } });
+});
+
+test('typing extends prefilled resume names and the current workspace folder', async () => {
+    await withTexo('prefilled-field-caret', async ({ terminal }) => {
+        await prefix(terminal, 'n');
+        await terminal.press('Enter');
+        await terminal.getByText('Resume name').expect();
+        await terminal.write(' 2026');
+        await terminal.getByText('New resume 2026').expect();
+        await terminal.press('Enter');
+        await terminal.getByText('PDF current').expect();
+
+        await action(terminal, 'Rename');
+        await terminal.write(' draft');
+        await terminal.getByText('New resume 2026 draft').expect();
+        await terminal.press('Escape');
+        await prefix(terminal, 's');
+        await terminal.getByText('Change…').click();
+        await terminal.write('/Drafts');
+        await terminal.getByText('resumes/Drafts').expect();
+    });
 });

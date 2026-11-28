@@ -12,7 +12,7 @@ const SEARCH_LABEL_WIDTH: u16 = 6;
 const SEARCH_HINT_WIDTH: u16 = 31;
 
 pub(super) struct Search {
-    input: TextArea<'static>,
+    pub(super) input: TextArea<'static>,
     pub(super) open: bool,
     notice: &'static str,
     jump_origin: Option<DataCursor>,
@@ -51,7 +51,7 @@ impl Search {
     pub(super) fn start(&mut self, text: &mut TextArea<'static>) {
         self.vim_prompt = false;
         text.cancel_selection();
-        self.input.select_all();
+        crate::terminal::move_to_input_end(&mut self.input);
         self.open = true;
         self.jump_origin = Some(text.cursor());
     }
@@ -61,6 +61,9 @@ impl Search {
         self.vim_prompt = true;
         self.vim_edited = false;
         self.previous_query = self.input.lines().join("");
+        // Vim opens a fresh search prompt. An empty submission repeats the last search.
+        self.input.select_all();
+        self.input.delete_next_char();
         self.previous_backwards = self.backwards;
         self.backwards = backwards;
         self.previous_pattern = text
@@ -82,6 +85,7 @@ impl Search {
         match key.code {
             KeyCode::Enter if self.vim_prompt => {
                 if !self.vim_edited {
+                    self.input.insert_str(&self.previous_query);
                     self.find(text, self.backwards, false);
                 }
                 self.open = false;

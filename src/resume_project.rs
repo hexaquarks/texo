@@ -23,6 +23,10 @@ pub const TRASH_DIRECTORY: &str = ".texo-trash";
 const MAX_NAME_CHARS: usize = 80;
 const MAX_DIRECTORY_ATTEMPTS: usize = 10_000;
 
+pub(crate) fn has_tex_extension(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "tex")
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {

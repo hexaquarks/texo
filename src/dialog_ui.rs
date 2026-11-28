@@ -8,7 +8,14 @@ use ratatui_textarea::TextArea;
 use texo::theme;
 
 const FORM_WIDTH: u16 = 76;
+const FORM_MARGIN: Margin = Margin::new(2, 1);
 const FOOTER_HEIGHT: u16 = 4;
+
+// All three path forms place the menu immediately below the first text field.
+const PATH_MENU_ROW: u16 = 6;
+const MAX_PATH_CHOICES: u16 = 4;
+const PATH_LABEL_AND_FIELD_HEIGHT: u16 = 4;
+pub const PATH_CHOICE_MARKER_WIDTH: u16 = 3;
 
 #[derive(Clone, Copy)]
 pub enum DialogAction {
@@ -23,10 +30,34 @@ pub struct FormLayout {
     pub buttons: [Rect; 2],
     pub help: Rect,
     scroll: u16,
+    menu_rows: u16,
 }
 
 impl FormLayout {
     pub fn new(screen: Rect, rows: u16, focus_row: u16, action: &str) -> Self {
+        Self::with_path_choices(screen, rows, focus_row, action, 0)
+    }
+
+    pub fn with_path_choices(
+        screen: Rect,
+        rows: u16,
+        focus_row: u16,
+        action: &str,
+        choices: usize,
+    ) -> Self {
+        let inner_bounds = screen.inner(FORM_MARGIN);
+        let menu_capacity = if inner_bounds.width > PATH_CHOICE_MARKER_WIDTH {
+            inner_bounds
+                .height
+                .saturating_sub(FOOTER_HEIGHT + PATH_LABEL_AND_FIELD_HEIGHT)
+                .min(MAX_PATH_CHOICES)
+        } else {
+            0
+        };
+        let menu_rows = choices.min(usize::from(menu_capacity)) as u16;
+
+        let rows = rows + menu_rows;
+        let focus_row = focus_row + menu_rows;
         let width = screen.width.min(FORM_WIDTH);
         let height = screen.height.min(rows + FOOTER_HEIGHT + 4);
         let area = Rect::new(
@@ -35,7 +66,7 @@ impl FormLayout {
             width,
             height,
         );
-        let inner = area.inner(Margin::new(2, 1));
+        let inner = area.inner(FORM_MARGIN);
         let body = Rect {
             height: inner.height.saturating_sub(FOOTER_HEIGHT),
             ..inner
@@ -76,10 +107,24 @@ impl FormLayout {
             buttons,
             help,
             scroll,
+            menu_rows,
         }
     }
 
     pub fn row(&self, row: u16, height: u16) -> Rect {
+        let offset = if row >= PATH_MENU_ROW {
+            self.menu_rows
+        } else {
+            0
+        };
+        self.visible_row(row + offset, height)
+    }
+
+    pub fn path_menu(&self) -> Rect {
+        self.visible_row(PATH_MENU_ROW, self.menu_rows)
+    }
+
+    fn visible_row(&self, row: u16, height: u16) -> Rect {
         if row < self.scroll {
             return Rect::default();
         }

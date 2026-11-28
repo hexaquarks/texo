@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
-import { ARTIFACTS, paste, prefix, UI_TIMEOUT_MS, withTexo } from './helpers.mjs';
+import { ARTIFACTS, prefix, UI_TIMEOUT_MS, replaceField, withTexo } from './helpers.mjs';
 
 const executeFile = promisify(execFile);
 const STARTERS = [
@@ -46,7 +46,7 @@ test('every gallery starter opens as editable source and compiles to PDF', async
             await terminal.getByText(`Template · ${starter.template}`).expect();
 
             const name = `Gallery draft ${index + 1}`;
-            await paste(terminal, name);
+            await replaceField(terminal, name);
             await terminal.press('Enter');
             await terminal.getByText('Resume name').expect({ not: true });
             await terminal.getByText(name).first().expect();
@@ -108,7 +108,7 @@ test('gallery preserves the selection and draft name when returning from naming'
         await terminal.screenshot(join(ARTIFACTS, 'template-gallery.png'));
         await terminal.press('Enter');
         await terminal.getByText('Resume name').expect();
-        await paste(terminal, 'Design portfolio');
+        await replaceField(terminal, 'Design portfolio');
 
         await terminal.press('Escape');
         await terminal.getByText(previewLabel('Rezume')).expect();

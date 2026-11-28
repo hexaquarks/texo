@@ -12,7 +12,7 @@ use ratatui::{
     },
     layout::{Position, Rect},
 };
-use ratatui_textarea::TextArea;
+use ratatui_textarea::{CursorMove, TextArea};
 
 pub struct InputMode;
 
@@ -38,6 +38,13 @@ impl Drop for InputMode {
             SetCursorStyle::DefaultUserShape
         );
     }
+}
+
+/// Start editing after the existing value, including the last line of a chat draft.
+pub fn move_to_input_end(input: &mut TextArea<'_>) {
+    input.cancel_selection();
+    input.move_cursor(CursorMove::Bottom);
+    input.move_cursor(CursorMove::End);
 }
 
 /// Place the terminal caret using the textarea's visual coordinates after rendering.

@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import {
-    exportDestination, ARTIFACTS, RESUME, UI_TIMEOUT_MS, withTexo, paste, prefix, createResume, documentPath,
+    exportDestination, ARTIFACTS, RESUME, UI_TIMEOUT_MS, replaceField, withTexo, paste, prefix, createResume, documentPath,
 } from './helpers.mjs';
 
 const executeFile = promisify(execFile);
@@ -64,7 +64,7 @@ test('clicking the import name field directs typing into that field', async () =
         await terminal.getByText('Choose a .tex file').expect();
         await paste(terminal, source);
         await terminal.getByText('Imported resume').click();
-        await paste(terminal, 'Mouse imported');
+        await replaceField(terminal, 'Mouse imported');
         await terminal.press('Enter');
         await terminal.getByText('Choose the TeX entrypoint').expect();
         await terminal.press('Enter');
