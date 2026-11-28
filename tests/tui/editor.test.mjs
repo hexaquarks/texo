@@ -134,3 +134,21 @@ test('OS clipboard copy, cut, and paste preserve Unicode text', {
         assert.equal(await savedSource(terminal, workspace), source);
     });
 });
+
+test('Find appends to the current query when reopened or refocused', async () => {
+    await withTexo('find-caret-on-focus', async ({ terminal }) => {
+        await createResume(terminal, 'Search');
+        await terminal.press('Ctrl+f');
+        await terminal.write('doc');
+        await terminal.press('Home', 'Escape');
+        await terminal.press('Ctrl+f');
+        await terminal.write('u');
+        await terminal.getByText('Find: docu').expect();
+
+        await terminal.press('Home');
+        await prefix(terminal, 'j');
+        await prefix(terminal, 'k');
+        await terminal.write('ment');
+        await terminal.getByText('Find: document').expect();
+    });
+});

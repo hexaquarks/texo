@@ -54,3 +54,15 @@ test('chat OS clipboard copy preserves the composer draft', {
         await terminal.getByText('Draft text stays here').expect();
     });
 });
+
+test('keyboard focus returns to the end of a multiline chat draft', async () => {
+    await withTexo('chat-caret-on-focus', async ({ terminal }) => {
+        await prefix(terminal, 'j');
+        await paste(terminal, 'First line\nDraft Ω');
+        await terminal.press('Home', 'Up');
+        await prefix(terminal, 'k');
+        await prefix(terminal, 'j');
+        await terminal.write('!');
+        await terminal.getByText('Draft Ω!').expect();
+    });
+});

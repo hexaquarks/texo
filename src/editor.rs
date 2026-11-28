@@ -285,6 +285,12 @@ impl Editor {
         self.handle_standard_key(key);
     }
 
+    pub fn refocus_search(&mut self) {
+        if self.search.open {
+            crate::terminal::move_to_input_end(&mut self.search.input);
+        }
+    }
+
     fn handle_search_key(&mut self, key: KeyEvent) {
         let before = self.text.cursor();
         self.search.handle_key(key, &mut self.text);

@@ -19,6 +19,7 @@ use crate::{
 
 impl App {
     pub(super) fn handle_event(&mut self, event: Event, area: Rect) -> bool {
+        let keyboard_event = matches!(event, Event::Key(_));
         let previous_focus = self.focus;
         let had_overlay = self.overlay_open() || self.session.assistant.login_open();
 
@@ -40,6 +41,17 @@ impl App {
         }
         self.restore_hidden_column_pane();
         let has_overlay = self.overlay_open() || self.session.assistant.login_open();
+        let regained_focus = self.focus != previous_focus || had_overlay;
+        if keyboard_event && regained_focus && !has_overlay {
+            match self.focus {
+                Focus::Assistant => {
+                    crate::terminal::move_to_input_end(&mut self.session.assistant.input)
+                }
+                Focus::Editor => self.session.editor.refocus_search(),
+                _ => {}
+            }
+        }
+
         if self.focus != previous_focus || (has_overlay && !had_overlay) {
             self.session.editor.cancel_pending_commands();
         }
