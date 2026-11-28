@@ -3,21 +3,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 
-use crate::resume_project::Project;
+use super::Project;
 
 const EXPORT_RECORDS: &str = ".texo-exports";
 const EXPORT_SUFFIX: &str = "-export.pdf";
 const MAX_FILENAME_BYTES: usize = 255;
 
-pub fn document_filename(document: &Path) -> String {
+fn document_filename(document: &Path) -> String {
     let stem = document.file_stem().unwrap_or_default().to_string_lossy();
     format!("{stem}{EXPORT_SUFFIX}")
 }
 
-pub fn resume_filename(project: &Project, document: &Path) -> String {
+pub(crate) fn default_filename(document: &Path, project: Option<&Project>) -> String {
+    let Some(project) = project else {
+        return document_filename(document);
+    };
+
     let mut stem = project
         .manifest
         .name
@@ -37,6 +41,7 @@ pub fn resume_filename(project: &Project, document: &Path) -> String {
     loop {
         let limit = stem.floor_char_boundary(MAX_FILENAME_BYTES - suffix.len());
         let filename = format!("{}{suffix}", &stem[..limit]);
+
         if !is_build_output(&project.root.join(&filename), &build) {
             return filename;
         }
@@ -46,7 +51,7 @@ pub fn resume_filename(project: &Project, document: &Path) -> String {
     }
 }
 
-pub fn is_build_output(destination: &Path, build: &Path) -> bool {
+pub(crate) fn is_build_output(destination: &Path, build: &Path) -> bool {
     if destination == build {
         return true;
     }
@@ -55,6 +60,25 @@ pub fn is_build_output(destination: &Path, build: &Path) -> bool {
     destination.is_file()
         && build.is_file()
         && same_file::is_same_file(destination, build).unwrap_or(false)
+}
+
+pub(crate) fn publish_export(source: &Path, destination: &Path) -> Result<()> {
+    let parent = destination
+        .parent()
+        .context("Destination has no directory")?;
+    ensure!(destination.file_name().is_some(), "Enter a filename");
+
+    let temporary = tempfile::NamedTempFile::new_in(parent)?;
+    fs::copy(source, temporary.path()).context("Could not copy the built PDF")?;
+
+    if Project::containing(parent).is_some() {
+        record_export(destination, temporary.path())?;
+    }
+
+    temporary
+        .persist(destination)
+        .context("Could not write the exported PDF")?;
+    Ok(())
 }
 
 fn content_digest(path: &Path) -> Result<String> {
@@ -86,7 +110,7 @@ fn create_record_directory(directory: &Path) -> Result<()> {
 
 // Record the exact contents before publishing. Independent records let concurrent
 // exports finish in either order and keep replacement assets eligible for copying.
-pub fn record_export(destination: &Path, contents: &Path) -> Result<()> {
+fn record_export(destination: &Path, contents: &Path) -> Result<()> {
     let directory = record_directory(destination);
     create_record_directory(directory.parent().unwrap())?;
     create_record_directory(&directory)?;
@@ -105,13 +129,13 @@ pub fn record_export(destination: &Path, contents: &Path) -> Result<()> {
     }
 }
 
-pub struct ProjectOutputs {
+pub(super) struct ProjectOutputs {
     build: PathBuf,
     old_default: PathBuf,
 }
 
 impl ProjectOutputs {
-    pub fn new(project: &Project) -> Self {
+    pub(super) fn new(project: &Project) -> Self {
         let document = project.document();
         Self {
             build: document.with_extension("pdf"),
@@ -119,10 +143,11 @@ impl ProjectOutputs {
         }
     }
 
-    pub fn contains(&self, path: &Path) -> Result<bool> {
+    pub(super) fn contains(&self, path: &Path) -> Result<bool> {
         if path == self.build {
             return Ok(true);
         }
+
         if path.extension().is_none_or(|extension| extension != "pdf") {
             return Ok(false);
         }

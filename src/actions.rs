@@ -1,10 +1,7 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use crate::dialog_ui::{ButtonFocus, DialogAction, FormLayout, buttons, field};
-use crate::{export_files, resume_project::Project};
+use crate::resume_project::{Project, outputs};
 use anyhow::{Context, Result, ensure};
 use ratatui::{
     Frame,
@@ -213,10 +210,7 @@ pub struct ExportDialog {
 
 impl ExportDialog {
     pub fn new(document: &Path, project: Option<&Project>) -> Self {
-        let filename = match project {
-            Some(project) => export_files::resume_filename(project, document),
-            None => export_files::document_filename(document),
-        };
+        let filename = outputs::default_filename(document, project);
         let mut input = TextArea::new(vec![filename]);
         input.set_style(theme::dialog());
         input.set_cursor_line_style(Style::default());
@@ -258,6 +252,7 @@ impl ExportDialog {
                 .is_some_and(|name| name == filename.as_str()),
             "Filename must not contain a folder path"
         );
+
         let path = self.folder.lines().join("");
         ensure!(!path.trim().is_empty(), "Enter a destination folder");
         let destination = if let Some(relative) = path.strip_prefix("~/") {
@@ -275,6 +270,7 @@ impl ExportDialog {
                 .is_some_and(|extension| extension == "pdf"),
             "Use a .pdf destination"
         );
+
         let parent = destination
             .parent()
             .context("Destination has no directory")?
@@ -282,25 +278,17 @@ impl ExportDialog {
             .context("The destination directory does not exist")?;
         let destination = parent.join(destination.file_name().context("Enter a filename")?);
         ensure!(
-            !export_files::is_build_output(&destination, source),
+            !outputs::is_build_output(&destination, source),
             "Choose a destination different from the build output"
         );
+
         if destination.exists() && self.overwrite_path.as_ref() != Some(&destination) {
             self.overwrite_path = Some(destination);
             self.message = "File exists.".into();
             return Ok(None);
         }
 
-        let temporary = tempfile::NamedTempFile::new_in(&parent)?;
-        fs::copy(source, temporary.path()).context("Could not copy the built PDF")?;
-
-        if Project::containing(&parent).is_some() {
-            export_files::record_export(&destination, temporary.path())?;
-        }
-
-        temporary
-            .persist(&destination)
-            .context("Could not write the exported PDF")?;
+        outputs::publish_export(source, &destination)?;
         Ok(Some(destination))
     }
 
@@ -476,6 +464,8 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -506,15 +496,18 @@ mod tests {
         let destination = directory.path().join("main-export.pdf");
         fs::write(&source, "new pdf")?;
         fs::write(&destination, "old pdf")?;
+
         let mut dialog = ExportDialog::new(&document, None);
         assert!(dialog.export(&source, &document)?.is_none());
         assert_eq!(fs::read_to_string(&destination)?, "old pdf");
+
         assert_eq!(
             dialog.export(&source, &document)?,
             Some(destination.canonicalize()?)
         );
         assert_eq!(fs::read_to_string(destination)?, "new pdf");
         assert_eq!(fs::read_to_string(source)?, "new pdf");
+        assert!(!directory.path().join(".texo-exports").exists());
         Ok(())
     }
 
