@@ -728,6 +728,15 @@ impl App {
         }
 
         match key.code {
+            KeyCode::Char('c')
+                if self.focus == Focus::Assistant
+                    && key.modifiers == KeyModifiers::CONTROL
+                    && key.kind == KeyEventKind::Press =>
+            {
+                if !self.session.assistant.clear_draft() {
+                    self.session.assistant.input.input(key);
+                }
+            }
             KeyCode::Char('j') => {
                 if self.focus == Focus::Assistant {
                     if !self.session.assistant.permission_pending() {
