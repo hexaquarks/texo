@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::login::{LoginDialog, LoginResult, MODEL_LOGIN_REQUIRED};
 use anyhow::{Result, ensure};
@@ -10,7 +10,6 @@ use ratatui::{
 use ratatui_textarea::{TextArea, WrapMode};
 use texo::{
     auth::{Keychain, Profile, Provider, disconnect},
-    file_permissions::FilePermissions,
     resume_tools::{DocumentSummary, DocumentWorkspace},
     theme,
 };
@@ -114,7 +113,7 @@ pub struct Assistant {
     compiled_draft: Option<texo::sandbox::CompiledDraft>,
     scroll_from_bottom: usize,
     login: Option<LoginDialog>,
-    permissions_panel: Option<chat_permissions::ChatPermissions>,
+    permissions_panel: Option<chat_permissions::PermissionsPanel>,
     command_selection: usize,
     profile: Profile,
 }
@@ -289,7 +288,7 @@ impl Assistant {
         source: String,
         path: &Path,
         workspace: Option<Box<dyn DocumentWorkspace>>,
-        remembered_permissions: Option<FilePermissions>,
+        settings_path: Option<PathBuf>,
     ) -> Result<()> {
         ensure!(
             !self.is_running(),
@@ -315,13 +314,7 @@ impl Assistant {
             content: prompt.clone(),
         });
 
-        let job = AssistantJob::start(
-            &source,
-            path,
-            &conversation,
-            workspace,
-            remembered_permissions,
-        )?;
+        let job = AssistantJob::start(&source, path, &conversation, workspace, settings_path)?;
 
         self.messages.push(Message::new(MessageKind::User, prompt));
         self.input = new_input();
@@ -498,6 +491,8 @@ mod chat_markdown;
 
 #[path = "chat_permissions.rs"]
 mod chat_permissions;
+#[path = "permission_mode_picker.rs"]
+mod permission_mode_picker;
 
 #[path = "chat_transcript.rs"]
 mod chat_transcript;

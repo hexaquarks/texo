@@ -16,6 +16,18 @@ pub struct Settings {
     pub keybindings: Keybindings,
     #[serde(default)]
     pub editor: EditorPreferences,
+    #[serde(default)]
+    pub file_permission_mode: FilePermissionMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FilePermissionMode {
+    #[default]
+    Ask,
+    ApproveSearches,
+    FullAccess,
+    WorkspaceOnly,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -101,6 +113,33 @@ impl Settings {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         crate::keybindings::Prefix::new(&self.keybindings.prefix)?;
+        Self::update_document(path, |document| {
+            if let Some(folder) = &self.resume_folder {
+                document["resume_folder"] = toml_edit::value(folder.to_string_lossy().as_ref());
+            }
+            document["keybindings"]["prefix"] = toml_edit::value(&self.keybindings.prefix);
+
+            document["editor"]["soft_wrap"] = toml_edit::value(self.editor.soft_wrap);
+            document["editor"]["mode"] = toml_edit::value(self.editor.mode.label().to_lowercase());
+        })
+    }
+
+    pub fn save_file_permission_mode(path: &Path, mode: FilePermissionMode) -> Result<()> {
+        let mut mode = mode.serialize(toml_edit::ser::ValueSerializer::new())?;
+        Self::update_document(path, |document| {
+            let entry = document.entry("file_permission_mode");
+            let item = entry.or_insert(toml_edit::Item::None);
+            if let Some(current) = item.as_value() {
+                *mode.decor_mut() = current.decor().clone();
+            }
+            *item = toml_edit::Item::Value(mode);
+        })
+    }
+
+    fn update_document(
+        path: &Path,
+        update: impl FnOnce(&mut toml_edit::DocumentMut),
+    ) -> Result<()> {
         // Validate existing contents before editing them, and retain user comments.
         Self::load(path)?;
         let mut document = match std::fs::read_to_string(path) {
@@ -112,13 +151,7 @@ impl Settings {
             }
             Err(error) => return Err(error.into()),
         };
-        if let Some(folder) = &self.resume_folder {
-            document["resume_folder"] = toml_edit::value(folder.to_string_lossy().as_ref());
-        }
-        document["keybindings"]["prefix"] = toml_edit::value(&self.keybindings.prefix);
-
-        document["editor"]["soft_wrap"] = toml_edit::value(self.editor.soft_wrap);
-        document["editor"]["mode"] = toml_edit::value(self.editor.mode.label().to_lowercase());
+        update(&mut document);
 
         let text = document.to_string();
         ensure!(
@@ -363,6 +396,37 @@ mod editor_preference_tests {
         assert!(Settings::load(&path)?.editor.mode == EditingMode::Vim);
         std::fs::write(&path, "[editor]\nmode = \"invalid\"\n")?;
         assert!(Settings::load(&path).is_err());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod file_permission_mode_tests {
+    use super::*;
+
+    #[test]
+    fn mode_defaults_to_ask_and_saving_preserves_other_config() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("config.toml");
+        let original = "# My keyboard shortcut\n[keybindings]\nprefix = \"ctrl+a\"\n";
+        std::fs::write(&path, original)?;
+        assert_eq!(
+            Settings::load(&path)?.file_permission_mode,
+            FilePermissionMode::Ask
+        );
+
+        Settings::save_file_permission_mode(&path, FilePermissionMode::WorkspaceOnly)?;
+        assert_eq!(
+            Settings::load(&path)?.file_permission_mode,
+            FilePermissionMode::WorkspaceOnly
+        );
+        assert!(std::fs::read_to_string(&path)?.contains(original));
+
+        Settings::default().save(&path)?;
+        assert_eq!(
+            Settings::load(&path)?.file_permission_mode,
+            FilePermissionMode::WorkspaceOnly
+        );
         Ok(())
     }
 }

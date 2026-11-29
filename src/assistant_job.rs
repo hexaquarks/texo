@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{Read, Seek, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -18,7 +18,6 @@ pub use texo::llm::AssistantReply;
 use texo::{
     agent::{self, AgentTurn},
     auth::{CODEX_STATUS_TIMEOUT, Keychain, Profile, Provider, codex_command, resolve_key},
-    file_permissions::FilePermissions,
     llm,
     resume_tools::{DocumentSummary, DocumentWorkspace, ResumeTools},
 };
@@ -100,7 +99,7 @@ impl AssistantJob {
         path: &Path,
         messages: &[ConversationMessage],
         workspace: Option<Box<dyn DocumentWorkspace>>,
-        remembered_permissions: Option<FilePermissions>,
+        settings_path: Option<PathBuf>,
     ) -> Result<Self> {
         let prompt = build_prompt(source, path, messages)?;
 
@@ -115,7 +114,11 @@ impl AssistantJob {
                 .to_owned(),
         );
         let permission_requests = if let Some(workspace) = workspace {
-            let (access, requests) = permission_channel(remembered_permissions);
+            let user_message = messages
+                .last()
+                .filter(|message| message.role == "user")
+                .map_or("", |message| message.content.as_str());
+            let (access, requests) = permission_channel(settings_path, user_message);
             tools = tools
                 .in_workspace(workspace)
                 .with_external_access(Box::new(access));

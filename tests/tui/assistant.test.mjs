@@ -530,10 +530,12 @@ test('external resume permissions support deny, once, remember, revoke, and impo
         await terminal.getByText(found('repeat')).expect();
 
         await ask(terminal, '/permissions');
+        await terminal.getByText('Saved file approvals').click();
         await terminal.getByText('Remembered file permissions').expect();
         await terminal.getByText('external-resumes').first().expect();
         await terminal.press('Delete');
         await terminal.getByText('Permission revoked.').expect();
+        await terminal.press('Escape');
         await terminal.press('Escape');
 
         await ask(terminal, search('revoked'));

@@ -37,7 +37,7 @@ fn begin_permission(
         &path,
         FileOperation::ReadFile,
     )?;
-    let (access, requests) = permission_channel(None);
+    let (access, requests) = permission_channel(None, "");
     let result = app.session.assistant.pending_file_request(requests);
 
     Ok((access, permission, result))
@@ -144,9 +144,96 @@ fn pending_approval_takes_priority_over_the_saved_permissions_panel() -> Result<
         assert!(view.contains("outside.tex"));
         assert!(view.contains("Workspace"));
         assert!(view.contains("Imported text") && view.contains("provider"));
-        assert!(!view.contains("Remembered file permissions"));
+        assert!(!view.contains("Resume file permissions"));
         assert!(!first_escape_quit && !second_escape_quit);
         assert!(approval_dismissed && saved_panel_remained_open && saved_panel_dismissed);
         Ok(())
     })
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_only_denies_before_probing_outside_paths() -> Result<()> {
+    use serde_json::json;
+    use texo::{resume_tools::ResumeTools, tools::ToolSet};
+
+    use crate::config::FilePermissionMode;
+
+    let (workspace, app) = application()?;
+    let outside = tempfile::tempdir()?;
+    let directory = outside.path().canonicalize()?;
+    let file = directory.join("existing.tex");
+    fs::write(&file, "External fixture")?;
+
+    let settings = workspace.path().join("config.toml");
+    Settings::save_file_permission_mode(&settings, FilePermissionMode::WorkspaceOnly)?;
+    let store = texo::file_permissions::FilePermissions::new(&settings);
+    let workspace_root = workspace.path().canonicalize()?;
+    store.remember(&FilePermission::new(
+        &workspace_root,
+        &directory,
+        FileOperation::ListDirectory,
+    )?)?;
+    store.remember(&FilePermission::new(
+        &workspace_root,
+        &file,
+        FileOperation::ReadFile,
+    )?)?;
+
+    let message = format!("Find resumes in {directory:?}");
+    let (access, requests) = permission_channel(Some(settings.clone()), &message);
+    let mut tools = ResumeTools::new("resume.tex".into(), String::new())
+        .in_workspace(Box::new(app.assistant_workspace()?))
+        .with_external_access(Box::new(access));
+    let cancelled = AtomicBool::new(false);
+
+    for path in [&directory, &directory.join("missing-folder")] {
+        let args = json!({"directory": path, "name_contains": ""});
+        let error = tools
+            .execute("search_resume_files", &args, &cancelled)
+            .unwrap_err();
+        assert!(error.to_string().starts_with("Workspace only blocks"));
+    }
+    for path in [&file, &directory.join("missing.tex")] {
+        let args = json!({"path": path, "name": "External fixture"});
+        let error = tools
+            .execute("import_resume_file", &args, &cancelled)
+            .unwrap_err();
+        assert!(error.to_string().starts_with("Workspace only blocks"));
+    }
+
+    let args = json!({"directory": workspace.path().canonicalize()?, "name_contains": ""});
+    let found = tools.execute("search_resume_files", &args, &cancelled)?;
+    assert_eq!(found["matches"][0]["name"], "resume.tex");
+
+    let alias = workspace.path().canonicalize()?.join("outside");
+    std::os::unix::fs::symlink(&directory, &alias)?;
+    let args = json!({"directory": alias, "name_contains": ""});
+    assert!(
+        tools
+            .execute("search_resume_files", &args, &cancelled)
+            .is_err()
+    );
+
+    store.revoke(&FilePermission::new(
+        &workspace_root,
+        &directory,
+        FileOperation::ListDirectory,
+    )?)?;
+    Settings::save_file_permission_mode(&settings, FilePermissionMode::ApproveSearches)?;
+    let args = json!({"directory": directory, "name_contains": ""});
+    let found = tools.execute("search_resume_files", &args, &cancelled)?;
+    assert_eq!(found["matches"][0]["name"], "existing.tex");
+
+    store.revoke(&FilePermission::new(
+        &workspace_root,
+        &file,
+        FileOperation::ReadFile,
+    )?)?;
+    Settings::save_file_permission_mode(&settings, FilePermissionMode::FullAccess)?;
+    let args = json!({"path": file, "name": "External fixture"});
+    let imported = tools.execute("import_resume_file", &args, &cancelled)?;
+    assert_eq!(imported["saved"], true);
+    assert!(requests.poll().is_none());
+    Ok(())
 }

@@ -1,6 +1,6 @@
 use std::sync::{Arc, atomic::Ordering};
 
-use texo::{file_permissions::FilePermissions, preview::Preview, resume_tools::DocumentWorkspace};
+use texo::{preview::Preview, resume_tools::DocumentWorkspace};
 
 use super::{App, Focus};
 use crate::{
@@ -45,12 +45,11 @@ impl App {
             };
 
         let source = self.assistant_source();
-        let permissions = FilePermissions::new(&self.settings_path);
         match self.session.assistant.submit(
             source,
             &self.session.editor.path,
             workspace,
-            Some(permissions),
+            Some(self.settings_path.clone()),
         ) {
             Ok(()) => self.session.status.clear(),
             Err(error) => self.session.status = error.to_string(),

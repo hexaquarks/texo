@@ -8,6 +8,9 @@ async function openPermissions(terminal) {
     await prefix(terminal, 'j');
     await paste(terminal, '/permissions');
     await terminal.press('Enter');
+    await terminal.getByText('Resume file permissions').expect();
+    await terminal.getByText('Ask for approval').last().expect();
+    await terminal.getByText('Saved file approvals').click();
     await terminal.getByText('Remembered file permissions').expect();
 }
 
@@ -58,6 +61,8 @@ test('remembered file permissions show their scope and revoke immediately across
         await terminal.getByText('No remembered file permissions.').expect();
 
         await terminal.press('Escape');
+        await terminal.getByText('Resume file permissions').expect();
+        await terminal.press('Escape');
         await terminal.getByText('Ask Texo...').expect();
         await writeFile(storePath, '{broken');
         await openPermissions(terminal);
@@ -89,4 +94,38 @@ test('remembered file permissions show their scope and revoke immediately across
             await writeFile(join(config, 'file-permissions.json'), JSON.stringify(grants), { mode: 0o600 });
         },
     });
+});
+
+test('the permission picker highlights the current mode and saves only on Enter', async () => {
+    await withTexo('permission-mode-picker', async ({ terminal, root, restart }) => {
+        const config = join(root, 'config/texo/config.toml');
+        const openModePicker = async () => {
+            await prefix(terminal, 'j');
+            await paste(terminal, '/permissions');
+            await terminal.press('Enter');
+            await terminal.getByText('Resume file permissions').expect();
+        };
+
+        await openModePicker();
+        await terminal.getByText('Current: Ask for approval').expect();
+        await terminal.getByText('Approve searches').expect();
+        await terminal.getByText('Full resume file access').expect();
+        await terminal.getByText('Workspace only').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'permission-mode-picker.png'));
+        await terminal.press('Down');
+        await terminal.getByText('Current: Ask for approval').expect();
+        await terminal.press('Escape');
+        await terminal.getByText('Ask Texo...').expect();
+        await openModePicker();
+        await terminal.getByText('Current: Ask for approval').expect();
+
+        await terminal.press('Down', 'Enter');
+        await terminal.getByText('Ask Texo...').expect();
+        const saved = await readFile(config, 'utf8');
+        assert.match(saved, /file_permission_mode = "approve_searches"/);
+        await restart();
+        await terminal.getByText('No resumes yet').expect();
+        await openModePicker();
+        await terminal.getByText('Current: Approve searches').expect();
+    }, { env: { NO_COLOR: '' } });
 });

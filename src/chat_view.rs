@@ -58,11 +58,16 @@ impl Assistant {
     }
 
     pub fn required_permission_height(&self, area: Rect) -> Option<u16> {
-        let permission = self.permission.as_ref()?;
         let width = area.width.saturating_sub(theme::PANEL_PADDING * 2);
-        let chrome = HEADER_HEIGHT + HEADER_GAP + CHAT_VERTICAL_PADDING * 2 + MIN_HISTORY_ROWS;
+        let chrome = HEADER_HEIGHT + HEADER_GAP + CHAT_VERTICAL_PADDING * 2;
 
-        Some(permission.desired_height(width).saturating_add(chrome))
+        if let Some(prompt) = &self.permission {
+            let height = prompt.desired_height(width);
+            return Some(height.saturating_add(chrome + MIN_HISTORY_ROWS));
+        }
+
+        let height = self.permissions_panel.as_ref()?.required_height(width)?;
+        Some(height.saturating_add(chrome))
     }
 
     pub fn review_area(&self, area: Rect) -> Rect {

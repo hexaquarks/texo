@@ -13,6 +13,11 @@ const MAX_MATCHES: usize = 40;
 pub trait ExternalAccess: Send {
     fn authorize(&self, scope: &FilePermission, cancelled: &AtomicBool) -> Result<()>;
     fn check_active(&self, cancelled: &AtomicBool) -> Result<()>;
+
+    /// Reject external paths before the tool inspects their existence or type.
+    fn check_outside_path(&self, cancelled: &AtomicBool) -> Result<()> {
+        self.check_active(cancelled)
+    }
 }
 
 #[cfg(unix)]

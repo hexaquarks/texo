@@ -117,11 +117,10 @@ fn authorize_target(
 ) -> Result<OwnedFd> {
     access.check_active(cancelled)?;
 
-    let permission = FilePermission::new(workspace, path, operation)?;
-    ensure!(
-        permission.path() == path && permission.workspace() == workspace,
-        "Use the canonical path without symlinks"
-    );
+    let outside = !path.starts_with(workspace);
+    if outside {
+        access.check_outside_path(cancelled)?;
+    }
 
     // Keep the original object open while waiting so even an unlinked inode cannot be reused.
     let descriptor = match operation {
@@ -130,12 +129,19 @@ fn authorize_target(
     };
     let original = fs::fstat(&descriptor)?;
 
-    if !path.starts_with(workspace) {
+    if outside {
+        let permission = FilePermission::new(workspace, path, operation)?;
+        ensure!(
+            permission.path() == path && permission.workspace() == workspace,
+            "Use the canonical path without symlinks"
+        );
+
         access.authorize(&permission, cancelled)?;
+        access.check_outside_path(cancelled)?;
+        permission.verify()?;
     }
 
     access.check_active(cancelled)?;
-    permission.verify()?;
     let current = match operation {
         FileOperation::ListDirectory => fs::fstat(open_directory(path)?)?,
         FileOperation::ReadFile => {
