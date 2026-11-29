@@ -10,6 +10,7 @@ const WAIT_TIMEOUT_MS = 20_000;
 const POLL_INTERVAL_MS = 20;
 const SEARCH_FILES = /^Find fixture resumes \((deny|once|remember|repeat|revoked)\)$/;
 const IMPORT_FILE = 'Import the selected fixture resume';
+const IMPORT_PDF = /^Import Avery Morgan PDF from Downloads \((deny|allow)\)$/;
 const MARKDOWN_PROMPT = '**markdown**';
 const SCENARIOS = new Set([
     'create then disconnect', 'create and ask', 'Alder City', IMPORT_FILE,
@@ -47,7 +48,7 @@ async function readRequest() {
     assert.ok(context && protocol, 'Expected Texo context and tool history');
 
     const prompt = context.conversation.findLast(message => message.role === 'user')?.content;
-    assert.ok(SCENARIOS.has(prompt) || SEARCH_FILES.test(prompt), `Unknown scripted scenario: ${prompt}`);
+    assert.ok(SCENARIOS.has(prompt) || SEARCH_FILES.test(prompt) || IMPORT_PDF.test(prompt), `Unknown scripted scenario: ${prompt}`);
     await writeFile(join(controls, 'context.json'), JSON.stringify(context));
     return { prompt, history: protocol.tool_history, tools: protocol.tools };
 }
@@ -196,6 +197,50 @@ async function externalFileTurn(prompt, history, tools) {
     return { reply: 'Fixture imported one TeX file.', calls: [] };
 }
 
+function pdfImportTurn(prompt, history, tools) {
+    const call = (name, args) => ({
+        reply: '',
+        calls: [{ id: name, name, arguments_json: JSON.stringify(args) }],
+    });
+
+    if (history.length === 0) {
+        for (const name of ['search_resume_files', 'import_resume_file']) {
+            assert.match(tools.find(tool => tool.name === name).description, /\.pdf/);
+        }
+        return call('search_resume_files', { directory: '~/Downloads', name_contains: 'Avery Morgan' });
+    }
+
+    const [search] = history[0].results;
+    assert.equal(search.is_error, false, JSON.stringify(search.output));
+    assert.deepEqual(search.output.matches.map(file => file.name), ['Avery Morgan.PDF']);
+
+    if (history.length === 1) {
+        const path = join(search.output.directory, search.output.matches[0].name);
+        return call('import_resume_file', { path, name: 'Avery Morgan' });
+    }
+
+    const [imported] = history[1].results;
+    if (IMPORT_PDF.exec(prompt)[1] === 'deny') {
+        assert.equal(imported.is_error, true);
+        assert.match(imported.output, /denied/);
+        return { reply: 'Fixture PDF import denied.', calls: [] };
+    }
+
+    assert.equal(imported.is_error, false);
+    assert.equal(imported.output.saved, true);
+    assert.equal(imported.output.preview_on_completion, true);
+    assert.equal(imported.output.tex, undefined);
+
+    if (history.length === 2) {
+        return call('read_resume', { document_id: imported.output.created.id });
+    }
+
+    const [read] = history[2].results;
+    assert.equal(read.is_error, true);
+    assert.match(read.output, /next chat request/);
+    return { reply: 'Fixture imported Avery Morgan PDF.', calls: [] };
+}
+
 async function respond() {
     const args = process.argv.slice(2);
     if (args.length === 2 && args[0] === 'login' && args[1] === 'status') {
@@ -214,7 +259,9 @@ async function respond() {
     let calls = [];
     let reply = prompt === MARKDOWN_PROMPT ? MARKDOWN_REPLY : `Fixture completed ${prompt}`;
     const isAdvice = ['advice', MARKDOWN_PROMPT, 'Alder City'].includes(prompt);
-    if (SEARCH_FILES.test(prompt) || prompt === IMPORT_FILE) {
+    if (IMPORT_PDF.test(prompt)) {
+        ({ reply, calls } = pdfImportTurn(prompt, history, tools));
+    } else if (SEARCH_FILES.test(prompt) || prompt === IMPORT_FILE) {
         ({ reply, calls } = await externalFileTurn(prompt, history, tools));
     } else if (prompt === 'copy') {
         calls = copyAndEdit(history);

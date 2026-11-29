@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{
     file_permissions::{FileOperation, FilePermission},
+    pdf_import,
     resume_tools::MAX_DRAFT_BYTES,
 };
 
@@ -52,10 +53,10 @@ pub fn search(
         "Search by a short filename fragment"
     );
 
-    let path = requested_path(directory)?;
+    let path = requested_directory(directory)?;
     let directory = authorize_target(
         workspace,
-        path,
+        &path,
         FileOperation::ListDirectory,
         access,
         cancelled,
@@ -89,9 +90,17 @@ pub fn read_source(
     cancelled: &AtomicBool,
 ) -> Result<String> {
     let path = requested_path(source)?;
-    ensure!(is_tex(path), "Choose one .tex file");
+    let is_pdf = pdf_import::has_pdf_extension(path);
+    ensure!(is_tex(path) || is_pdf, "Choose one .tex or .pdf file");
 
     let descriptor = authorize_target(workspace, path, FileOperation::ReadFile, access, cancelled)?;
+    if is_pdf {
+        access.check_active(cancelled)?;
+        let tex = pdf_import::convert_approved_file(File::from(descriptor), cancelled)?;
+        access.check_active(cancelled)?;
+        return Ok(tex);
+    }
+
     let metadata = fs::fstat(&descriptor)?;
     let size = u64::try_from(metadata.st_size).context("Invalid file size")?;
     ensure!(size <= MAX_DRAFT_BYTES as u64, "Resume TeX is too large");
@@ -168,7 +177,7 @@ fn open_source(path: &Path) -> Result<OwnedFd> {
 
     // A FIFO substituted between stat and open must never block the worker.
     let descriptor = fs::openat(&parent, name, SOURCE_FLAGS, Mode::empty())
-        .context("Could not open the selected .tex file")?;
+        .context("Could not open the selected resume file")?;
     let metadata = fs::fstat(&descriptor)?;
     validate_type(&metadata, FileOperation::ReadFile)?;
     require_same_object(&initial, &metadata)?;
@@ -192,7 +201,7 @@ fn validate_type(metadata: &Stat, operation: FileOperation) -> Result<()> {
         }
         FileOperation::ReadFile => ensure!(
             file_type == FileType::RegularFile && metadata.st_nlink == 1,
-            "Choose a regular .tex file without hard links"
+            "Choose a regular resume file without hard links"
         ),
     }
     Ok(())
@@ -213,10 +222,10 @@ fn open_directory(path: &Path) -> Result<OwnedFd> {
 }
 
 fn open_parent(path: &Path) -> Result<(OwnedFd, &std::ffi::OsStr)> {
-    let name = path.file_name().context("Choose a .tex filename")?;
+    let name = path.file_name().context("Choose a resume filename")?;
     let parent = path
         .parent()
-        .context("The .tex file needs a parent folder")?;
+        .context("The resume file needs a parent folder")?;
 
     Ok((open_directory(parent)?, name))
 }
@@ -229,7 +238,8 @@ fn search_match(
     let Ok(filename) = name.to_str() else {
         return Ok(None);
     };
-    if !is_tex(Path::new(filename))
+    let path = Path::new(filename);
+    if !(is_tex(path) || pdf_import::has_pdf_extension(path))
         || !displayable(filename)
         || filename.contains('\\')
         || !filename.to_lowercase().contains(filter)
@@ -240,7 +250,7 @@ fn search_match(
     let metadata = match fs::statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(metadata) => metadata,
         Err(Errno::NOENT) => return Ok(None),
-        Err(error) => return Err(error).context("Could not inspect a matching .tex file"),
+        Err(error) => return Err(error).context("Could not inspect a matching resume file"),
     };
     if validate_type(&metadata, FileOperation::ReadFile).is_err() {
         return Ok(None);
@@ -254,6 +264,21 @@ fn search_match(
 
 fn is_tex(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "tex")
+}
+
+fn requested_directory(value: &str) -> Result<PathBuf> {
+    let Some(relative) = value.strip_prefix("~/") else {
+        return Ok(requested_path(value)?.to_path_buf());
+    };
+    ensure!(
+        !relative.is_empty() && !relative.starts_with('/'),
+        "Use a folder path such as ~/Downloads"
+    );
+
+    let home = directories::BaseDirs::new().context("Could not locate the home directory")?;
+    let expanded = home.home_dir().join(relative);
+    let expanded = expanded.to_str().context("Use a UTF-8 directory path")?;
+    Ok(requested_path(expanded)?.to_path_buf())
 }
 
 fn requested_path(value: &str) -> Result<&Path> {

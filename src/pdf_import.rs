@@ -2,7 +2,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::atomic::AtomicBool,
     time::Duration,
 };
@@ -20,24 +20,70 @@ const DOCUMENT_START: &str = r"\begin{document}";
 const DOCUMENT_END: &str = r"\end{document}";
 
 pub fn prepare(input: &Path, entrypoint: &Path, cancelled: &AtomicBool) -> Result<()> {
+    let mut command = converter_command()?;
+    command.arg(input);
+
+    let output = File::create(entrypoint).context("Could not stage the converted resume")?;
+    run_converter(&mut command, &output, cancelled)
+}
+
+#[cfg(unix)]
+pub(crate) fn convert_approved_file(input: File, cancelled: &AtomicBool) -> Result<String> {
+    use std::io::Seek;
+
+    validate_pdf_size(input.metadata()?.len())?;
+
+    // Transfer the approved descriptor so the child never resolves the source path again.
+    let mut command = converter_command()?;
+    command.stdin(input);
+    let mut output = tempfile::tempfile()?;
+    run_converter(&mut command, &output, cancelled)?;
+
+    output.rewind()?;
+    let mut latex = String::new();
+    output.read_to_string(&mut latex)?;
+    Ok(latex)
+}
+
+fn converter_command() -> Result<Command> {
     let executable = std::env::current_exe().context("Could not locate the PDF converter")?;
     let mut command = Command::new(executable);
 
-    // The child processes untrusted input and needs neither user credentials nor runtime assets.
-    command.env_clear().arg(WORKER_ARGUMENT).arg(input);
+    // The child needs neither user credentials nor runtime assets.
+    command
+        .env_clear()
+        .arg(WORKER_ARGUMENT)
+        .stdin(Stdio::null());
+    Ok(command)
+}
 
-    let output = File::create(entrypoint).context("Could not stage the converted resume")?;
+fn run_converter(command: &mut Command, output: &File, cancelled: &AtomicBool) -> Result<()> {
     process::run_with_stdout(
-        &mut command,
+        command,
         PDF_CONVERSION_TIMEOUT,
         cancelled,
-        Some((&output, MAX_DRAFT_BYTES as u64)),
+        Some((output, MAX_DRAFT_BYTES as u64)),
     )?;
     Ok(())
 }
 
-pub fn write_latex(path: &Path, mut output: impl Write) -> Result<()> {
-    let bytes = read_pdf(path)?;
+pub fn has_pdf_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+pub fn write_latex_from_path(path: &Path, output: impl Write) -> Result<()> {
+    let input = open_pdf(path)?;
+    write_latex(input, output)
+}
+
+pub fn write_latex(input: impl Read, mut output: impl Write) -> Result<()> {
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_PDF_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    validate_pdf_size(bytes.len() as u64)?;
+
     let pdf = docling_pdf::convert_text_layer_pages(&bytes, "resume.pdf", None)
         .map_err(|_| anyhow::anyhow!("Could not read PDF. Choose a valid, unencrypted PDF."))?;
 
@@ -73,7 +119,7 @@ pub fn write_latex(path: &Path, mut output: impl Write) -> Result<()> {
     Ok(())
 }
 
-fn read_pdf(path: &Path) -> Result<Vec<u8>> {
+fn open_pdf(path: &Path) -> Result<File> {
     #[cfg(unix)]
     let file = {
         use rustix::fs::{Mode, OFlags, open};
@@ -89,18 +135,19 @@ fn read_pdf(path: &Path) -> Result<Vec<u8>> {
     let file = file.context("Could not open the PDF")?;
     let metadata = file.metadata()?;
     ensure!(metadata.is_file(), "Choose a regular PDF file");
+    validate_pdf_size(metadata.len())?;
 
-    let mut bytes = Vec::new();
-    if metadata.len() <= MAX_PDF_INPUT_BYTES {
-        file.take(MAX_PDF_INPUT_BYTES + 1).read_to_end(&mut bytes)?;
-    }
+    Ok(file)
+}
+
+fn validate_pdf_size(bytes: u64) -> Result<()> {
     ensure!(
-        metadata.len() <= MAX_PDF_INPUT_BYTES && bytes.len() as u64 <= MAX_PDF_INPUT_BYTES,
+        bytes <= MAX_PDF_INPUT_BYTES,
         "PDF is too large. Choose a file no larger than {} MiB.",
         MAX_PDF_INPUT_BYTES / (1024 * 1024)
     );
 
-    Ok(bytes)
+    Ok(())
 }
 
 fn collect_literal_text(node: Node, document: &mut DoclingDocument) {

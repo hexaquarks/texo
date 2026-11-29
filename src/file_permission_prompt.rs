@@ -44,7 +44,12 @@ impl FilePermissionPrompt {
 
     fn operation_label(&self) -> &'static str {
         match self.request.permission.operation() {
-            FileOperation::ListDirectory => "Search for .tex files",
+            FileOperation::ListDirectory => "Search for resume files",
+            FileOperation::ReadFile
+                if texo::pdf_import::has_pdf_extension(self.request.permission.path()) =>
+            {
+                "Import .pdf file"
+            }
             FileOperation::ReadFile => "Import .tex file",
         }
     }

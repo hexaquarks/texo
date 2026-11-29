@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, realpath, symlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -498,7 +499,7 @@ test('external resume permissions support deny, once, remember, revoke, and impo
         const search = stage => `Find fixture resumes (${stage})`;
         const denied = stage => `Fixture file permission denied (${stage}).`;
         const found = stage => `Fixture found one TeX file (${stage}).`;
-        const prompt = 'Search for .tex files';
+        const prompt = 'Search for resume files';
 
         await ask(terminal, search('deny'));
         await terminal.getByText(prompt).expect();
@@ -558,4 +559,56 @@ test('external resume permissions support deny, once, remember, revoke, and impo
         const projectFiles = await readdir(join(workspace, 'imported-fixture'));
         assert.ok(!projectFiles.includes('notes.txt'));
     }, { prepare });
+});
+
+test('the agent finds an uppercase PDF in Downloads and imports it after file approval', async () => {
+    await withTexo('assistant-pdf-import', async ({ terminal, root, workspace }) => {
+        const downloads = join(root, 'Downloads');
+        const filename = 'Avery Morgan.PDF';
+        const source = join(downloads, filename);
+        const fixture = new URL('../fixtures/import-single-column.pdf', import.meta.url);
+        await mkdir(downloads);
+        await copyFile(fixture, source);
+
+        await ask(terminal, 'Import Avery Morgan PDF from Downloads (deny)');
+        await terminal.getByText('Search for resume files').expect();
+        await terminal.press('Tab', 'Enter');
+        await terminal.getByText('Import .pdf file').expect();
+        await terminal.press('Enter');
+        await terminal.getByText('Fixture PDF import denied.').expect();
+        assert.deepEqual(await readdir(workspace), []);
+
+        await ask(terminal, 'Import Avery Morgan PDF from Downloads (allow)');
+        await terminal.getByText('Search for resume files').expect();
+        await terminal.press('Tab', 'Enter');
+        await terminal.getByText('Import .pdf file').expect();
+        await terminal.getByText('Morgan.PDF').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'assistant-pdf-import-approval.png'));
+        await terminal.press('Tab', 'Enter');
+        await terminal.getByText('Fixture imported Avery Morgan PDF.').expect();
+        await terminal.getByText('PDF current').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'assistant-pdf-import-result.png'));
+
+        const project = join(workspace, 'avery-morgan');
+        const tex = await readFile(join(project, 'main.tex'), 'utf8');
+        const pdf = await readFile(join(project, 'main.pdf'));
+        assert.ok(tex.includes('Built Rust tooling for design teams in Montréal.'));
+        assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+        assert.deepEqual(await readFile(source), await readFile(fixture));
+        assert.ok(!(await readdir(project)).includes(filename));
+    }, {
+        prepare: async root => {
+            const fixtureEnvironment = await prepare(root);
+            const defaultCache = process.platform === 'darwin'
+                ? join(homedir(), 'Library', 'Caches', 'TectonicProject.Tectonic')
+                : join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'tectonic');
+
+            return {
+                ...fixtureEnvironment,
+                HOME: await realpath(root),
+                TECTONIC_CACHE_DIR: process.env.TECTONIC_CACHE_DIR ?? defaultCache,
+            };
+        },
+        env: { NO_COLOR: '' },
+    });
 });

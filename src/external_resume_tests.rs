@@ -139,6 +139,9 @@ fn rejects_path_traversal_and_only_prompts_outside_the_workspace() -> Result<()>
     );
     assert!(read_source(&workspace, "project.tex", &access, &cancelled).is_err());
     assert!(search(&workspace, path_text(&root), "../", &access, &cancelled).is_err());
+    for directory in ["~//Downloads", "~/../Downloads", "~/Downloads//other"] {
+        assert!(search(&workspace, directory, "", &access, &cancelled).is_err());
+    }
     assert_eq!(prompts.load(Ordering::Relaxed), 0);
     Ok(())
 }
@@ -217,6 +220,46 @@ fn search_filters_nonregular_files_and_caps_filename_metadata() -> Result<()> {
     assert_eq!(
         found["matches"],
         serde_json::json!([{"name": "selected.tex", "size_bytes": source.len()}])
+    );
+    Ok(())
+}
+
+#[test]
+fn pdf_search_returns_metadata_and_approval_rejects_a_replaced_pdf() -> Result<()> {
+    use crate::file_permissions::FileOperation;
+    use serde_json::json;
+
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().canonicalize()?;
+    let workspace = root.join("workspace");
+    fs::create_dir(&workspace)?;
+
+    let source = root.join("Avery Morgan.PDF");
+    let bytes = include_bytes!("../tests/fixtures/import-single-column.pdf");
+    fs::write(&source, bytes)?;
+
+    let access = TestAccess {
+        authorize: |scope: &FilePermission| {
+            if scope.operation() == FileOperation::ReadFile {
+                assert_eq!(scope.path(), source);
+                fs::rename(&source, root.join("original.PDF"))?;
+                fs::write(&source, "Replacement file")?;
+            }
+            Ok(())
+        },
+    };
+    let cancelled = AtomicBool::new(false);
+
+    let found = search(&workspace, path_text(&root), "avery", &access, &cancelled)?;
+    assert_eq!(
+        found["matches"],
+        json!([{"name": "Avery Morgan.PDF", "size_bytes": bytes.len()}])
+    );
+
+    let error = read_source(&workspace, path_text(&source), &access, &cancelled).unwrap_err();
+    assert!(
+        error.to_string().contains("changed during approval"),
+        "{error:#}"
     );
     Ok(())
 }

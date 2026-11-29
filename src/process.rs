@@ -18,6 +18,7 @@ pub(crate) fn run(
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<String> {
+    command.stdin(Stdio::null());
     run_with_stdout(command, timeout, cancelled, None)
 }
 
@@ -37,7 +38,6 @@ pub(crate) fn run_with_stdout(
         .env_remove("ANTHROPIC_API_KEY");
 
     // File-backed output avoids blocking the child on a full pipe during verbose TeX errors.
-    command.stdin(Stdio::null());
     match stdout {
         Some((file, _)) => command.stdout(file.try_clone()?),
         None => command.stdout(output.try_clone()?),

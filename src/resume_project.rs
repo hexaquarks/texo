@@ -26,11 +26,6 @@ pub(crate) fn has_tex_extension(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "tex")
 }
 
-pub(crate) fn has_pdf_extension(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {

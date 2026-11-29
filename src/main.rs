@@ -44,10 +44,16 @@ fn main() -> anyhow::Result<()> {
     let mut worker_arguments = std::env::args_os().skip(1);
     if worker_arguments.next().as_deref() == Some(texo::pdf_import::WORKER_ARGUMENT.as_ref()) {
         let path = worker_arguments.next().map(PathBuf::from);
-        anyhow::ensure!(worker_arguments.next().is_none(), "Expected one PDF path");
+        anyhow::ensure!(
+            worker_arguments.next().is_none(),
+            "Expected at most one PDF path"
+        );
 
-        let path = path.ok_or_else(|| anyhow::anyhow!("Expected a PDF path"))?;
-        return texo::pdf_import::write_latex(&path, std::io::stdout().lock());
+        let output = std::io::stdout().lock();
+        return match path {
+            Some(path) => texo::pdf_import::write_latex_from_path(&path, output),
+            None => texo::pdf_import::write_latex(std::io::stdin().lock(), output),
+        };
     }
 
     let arguments = Arguments::parse();

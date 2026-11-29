@@ -558,7 +558,7 @@ impl App {
                     let path = crate::path_completion::PathField::Import.resolve(&source)?;
                     if let Ok(resolved) = path.canonicalize()
                         && resolved.is_file()
-                        && resume_project::has_pdf_extension(&resolved)
+                        && texo::pdf_import::has_pdf_extension(&resolved)
                     {
                         dialog.start_pdf_import(PdfImportJob::start(resolved)?);
                         return Ok(false);
