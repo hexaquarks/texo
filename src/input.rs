@@ -173,6 +173,10 @@ impl App {
             self.prefix.cancel();
         }
 
+        if self.route_permissions_panel(&event, area) {
+            return false;
+        }
+
         if self.session.history.view.is_some()
             && matches!(event, Event::Key(key) if key.code == KeyCode::Esc)
         {
@@ -215,6 +219,32 @@ impl App {
             }
             Event::Mouse(mouse) => self.handle_mouse(mouse, area),
             _ => {}
+        }
+        false
+    }
+
+    fn route_permissions_panel(&mut self, event: &Event, area: Rect) -> bool {
+        if !self.session.assistant.permissions_panel_open() {
+            return false;
+        }
+        match event {
+            Event::Mouse(_) => {}
+            Event::Key(_) | Event::Paste(_) if self.focus == Focus::Assistant => {}
+            _ => return false,
+        }
+
+        let layout = self.workspace_layout(area);
+        let chat_area = pane_content(layout.assistant);
+        if self
+            .session
+            .assistant
+            .handle_permissions_panel(event, chat_area)
+        {
+            if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left))
+            {
+                self.focus = Focus::Assistant;
+            }
+            return true;
         }
         false
     }

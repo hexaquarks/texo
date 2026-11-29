@@ -501,7 +501,7 @@ impl SettingsDialog {
         );
         frame.render_widget(Paragraph::new(folder_text), folder_row);
         frame.render_widget(
-            Paragraph::new(format!("{} · config file", self.prefix_label))
+            Paragraph::new(format!("{} in config file", self.prefix_label))
                 .alignment(Alignment::Right)
                 .style(theme::muted()),
             self.row(screen, PREFIX_ROW, 1),
@@ -565,7 +565,7 @@ impl SettingsDialog {
             self.row(screen, MESSAGE_ROW, 2),
         );
         frame.render_widget(
-            Paragraph::new("h/j/k/l / Tab move · Space toggle · Esc cancel").style(theme::muted()),
+            Paragraph::new("h/j/k/l or Tab move   Space toggle   Esc cancel").style(theme::muted()),
             self.row(screen, HELP_ROW, 1),
         );
     }

@@ -12,12 +12,19 @@ use crate::{
 
 impl App {
     pub(super) fn send_message(&mut self) {
+        let input = self.session.assistant.input.lines().join("\n");
+        let command = input.trim();
+        if command == "/permissions" {
+            self.session
+                .assistant
+                .open_permissions_panel(&self.settings_path);
+            return;
+        }
+
         if self.session.history.view.is_some() {
             self.session.status = "Return to Working copy to ask AI for changes.".into();
             return;
         }
-        let input = self.session.assistant.input.lines().join("\n");
-        let command = input.trim();
         if command == "/settings" {
             self.session.assistant.clear_input();
             self.open_settings();

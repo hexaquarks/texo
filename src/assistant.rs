@@ -17,8 +17,9 @@ use texo::{
 use crate::assistant_job::{AssistantJob, ConversationMessage};
 
 const SCROLL_LINES: usize = 3;
-const CHAT_COMMANDS: [(&str, &str); 4] = [
+const CHAT_COMMANDS: [(&str, &str); 5] = [
     ("/settings", "Configure the resume folder"),
+    ("/permissions", "Review or revoke remembered file access"),
     ("/login", "Connect or switch an assistant provider"),
     ("/model", "Choose a model for the current provider"),
     (
@@ -108,6 +109,7 @@ pub struct Assistant {
     compiled_draft: Option<texo::sandbox::CompiledDraft>,
     scroll_from_bottom: usize,
     login: Option<LoginDialog>,
+    permissions_panel: Option<chat_permissions::ChatPermissions>,
     command_selection: usize,
     profile: Profile,
 }
@@ -130,6 +132,7 @@ impl Assistant {
             compiled_draft: None,
             scroll_from_bottom: 0,
             login: None,
+            permissions_panel: None,
             command_selection: 0,
             profile: Profile::load().unwrap_or_else(|_| Profile::new(Provider::Disconnected)),
         }
@@ -431,6 +434,9 @@ fn new_input() -> TextArea<'static> {
 
 #[path = "chat_markdown.rs"]
 mod chat_markdown;
+
+#[path = "chat_permissions.rs"]
+mod chat_permissions;
 
 #[path = "chat_transcript.rs"]
 mod chat_transcript;
