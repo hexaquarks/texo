@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Script only the provider boundary; Texo still runs its real tools and compiler.
 import assert from 'node:assert/strict';
-import { access, writeFile } from 'node:fs/promises';
+import { access, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const WAIT_TIMEOUT_MS = 20_000;
 const POLL_INTERVAL_MS = 20;
+const SEARCH_FILES = /^Find fixture resumes \((deny|once|remember|repeat|revoked)\)$/;
+const IMPORT_FILE = 'Import the selected fixture resume';
 const MARKDOWN_PROMPT = '**markdown**';
 const SCENARIOS = new Set([
-    'create then disconnect', 'create and ask', 'Alder City',
+    'create then disconnect', 'create and ask', 'Alder City', IMPORT_FILE,
     'first', 'refine', 'repair', 'advice', 'hold', 'fail', 'copy', 'bootstrap', 'broken-create', MARKDOWN_PROMPT,
 ]);
 const FIRST_RESUME = '\\documentclass{article}\n\\begin{document}\nMy first shared resume.\n\\end{document}\n';
@@ -45,7 +47,7 @@ async function readRequest() {
     assert.ok(context && protocol, 'Expected Texo context and tool history');
 
     const prompt = context.conversation.findLast(message => message.role === 'user')?.content;
-    assert.ok(SCENARIOS.has(prompt), `Unknown scripted scenario: ${prompt}`);
+    assert.ok(SCENARIOS.has(prompt) || SEARCH_FILES.test(prompt), `Unknown scripted scenario: ${prompt}`);
     await writeFile(join(controls, 'context.json'), JSON.stringify(context));
     return { prompt, history: protocol.tool_history, tools: protocol.tools };
 }
@@ -160,6 +162,40 @@ function createFirstResume(history, tools) {
     return [];
 }
 
+async function externalFileTurn(prompt, history, tools) {
+    const search = SEARCH_FILES.exec(prompt);
+    const tool = search ? 'search_resume_files' : 'import_resume_file';
+    assert.ok(tools.some(definition => definition.name === tool));
+
+    if (history.length === 0) {
+        const directory = await realpath(join(controls, '..', 'external-resumes'));
+        const args = search
+            ? { directory, name_contains: '' }
+            : { path: join(directory, 'selected.tex'), name: 'Imported fixture' };
+        return {
+            reply: '',
+            calls: [{ id: 'external-file', name: tool, arguments_json: JSON.stringify(args) }],
+        };
+    }
+
+    const [result] = history[0].results;
+    if (result.is_error) {
+        assert.match(result.output, /denied/);
+        return { reply: `Fixture file permission denied (${search?.[1] ?? 'import'}).`, calls: [] };
+    }
+
+    if (search) {
+        assert.deepEqual(result.output.matches.map(file => file.name), ['selected.tex']);
+        assert.ok(result.output.matches[0].size_bytes > 0);
+        return { reply: `Fixture found one TeX file (${search[1]}).`, calls: [] };
+    }
+
+    assert.equal(result.output.saved, true);
+    assert.equal(result.output.preview_on_completion, true);
+    assert.equal(result.output.tex, undefined);
+    return { reply: 'Fixture imported one TeX file.', calls: [] };
+}
+
 async function respond() {
     const args = process.argv.slice(2);
     if (args.length === 2 && args[0] === 'login' && args[1] === 'status') {
@@ -176,8 +212,11 @@ async function respond() {
     }
 
     let calls = [];
+    let reply = prompt === MARKDOWN_PROMPT ? MARKDOWN_REPLY : `Fixture completed ${prompt}`;
     const isAdvice = ['advice', MARKDOWN_PROMPT, 'Alder City'].includes(prompt);
-    if (prompt === 'copy') {
+    if (SEARCH_FILES.test(prompt) || prompt === IMPORT_FILE) {
+        ({ reply, calls } = await externalFileTurn(prompt, history, tools));
+    } else if (prompt === 'copy') {
         calls = copyAndEdit(history);
     } else if (prompt === 'broken-create' && history.length === 0) {
         calls = [{
@@ -218,7 +257,6 @@ async function respond() {
 
     const outputFlag = args.indexOf('-o');
     assert.ok(outputFlag >= 0 && args[outputFlag + 1], 'Expected a Codex output file');
-    const reply = prompt === MARKDOWN_PROMPT ? MARKDOWN_REPLY : `Fixture completed ${prompt}`;
     const response = { reply, proposed_tex: null, tool_calls: calls };
     await writeFile(args[outputFlag + 1], JSON.stringify(response));
 }

@@ -42,7 +42,32 @@ fn maximize_hint(maximized: bool, prefix: &str) -> Line<'static> {
 
 impl Assistant {
     pub fn input_area(&self, area: Rect) -> Rect {
-        self.composer_layout(area)
+        if self.permission_pending() {
+            return Rect::default();
+        }
+
+        composer_rows(self.composer_layout(area))[0]
+    }
+
+    pub fn permission_area(&self, area: Rect) -> Rect {
+        if self.permission_pending() {
+            self.composer_layout(area)
+        } else {
+            Rect::default()
+        }
+    }
+
+    pub fn required_permission_height(&self, area: Rect) -> Option<u16> {
+        let width = area.width.saturating_sub(theme::PANEL_PADDING * 2);
+        let chrome = HEADER_HEIGHT + HEADER_GAP + CHAT_VERTICAL_PADDING * 2;
+
+        if let Some(prompt) = &self.permission {
+            let height = prompt.desired_height(width);
+            return Some(height.saturating_add(chrome + MIN_HISTORY_ROWS));
+        }
+
+        let height = self.permissions_panel.as_ref()?.required_height(width)?;
+        Some(height.saturating_add(chrome))
     }
 
     pub fn review_area(&self, area: Rect) -> Rect {
@@ -198,12 +223,14 @@ impl Assistant {
                 Self::maximize_button(area, maximized, prefix),
             );
         }
-        if let Some(panel) = &self.permissions_panel {
+        if !self.permission_pending()
+            && let Some(panel) = &self.permissions_panel
+        {
             panel.draw(frame, Self::permissions_panel_area(area));
             return;
         }
 
-        let choices = if focused {
+        let choices = if focused && !self.permission_pending() {
             self.command_matches()
         } else {
             Vec::new()
@@ -212,6 +239,11 @@ impl Assistant {
             .unwrap_or(u16::MAX)
             .min(history.height);
         self.draw_transcript(frame, history, reviewing, covered_rows);
+
+        if let Some(permission) = &self.permission {
+            permission.draw(frame, composer, focused);
+            return;
+        }
 
         self.draw_activity(frame, activity, focused);
 
@@ -346,7 +378,9 @@ impl Assistant {
     }
 
     fn activity_height(&self) -> u16 {
-        if self.is_running() {
+        if self.permission_pending() {
+            0
+        } else if self.is_running() {
             PENDING_REQUEST_HEIGHT
         } else {
             1
@@ -361,10 +395,18 @@ impl Assistant {
         ])
         .areas(inner);
 
-        composer_rows(composer)[0]
+        composer
     }
 
     fn composer_height(&self, inner: Rect) -> u16 {
+        if let Some(permission) = &self.permission {
+            let available = inner
+                .height
+                .saturating_sub(HEADER_HEIGHT + HEADER_GAP + MIN_HISTORY_ROWS);
+
+            return permission.desired_height(inner.width).min(available);
+        }
+
         let width = input_block().inner(inner).width;
         let reserved = HEADER_HEIGHT
             + HEADER_GAP

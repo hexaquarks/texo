@@ -209,6 +209,10 @@ pub fn buttons(
     );
 }
 
+pub fn choice_button(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
+    button(frame, area, label, focused, ButtonStyle::Secondary);
+}
+
 enum ButtonStyle {
     Secondary,
     Primary,

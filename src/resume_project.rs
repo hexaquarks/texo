@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use texo::sandbox::MAX_PROJECT_MANIFEST_BYTES;
+use texo::{resume_tools::validate_resume_name, sandbox::MAX_PROJECT_MANIFEST_BYTES};
 use uuid::Uuid;
 
 use crate::resume_label::ResumeLabel;
@@ -20,7 +20,6 @@ pub use transfer::{ImportPlan, duplicate};
 
 pub const TRASH_DIRECTORY: &str = ".texo-trash";
 
-const MAX_NAME_CHARS: usize = 80;
 const MAX_DIRECTORY_ATTEMPTS: usize = 10_000;
 
 pub(crate) fn has_tex_extension(path: &Path) -> bool {
@@ -249,16 +248,7 @@ pub fn validate_entrypoint(root: &Path, entrypoint: &Path) -> Result<()> {
 }
 
 fn validate_name(name: &str) -> Result<String> {
-    let name = name.trim();
-    ensure!(
-        !name.is_empty() && name.chars().count() <= MAX_NAME_CHARS,
-        "Use a name between 1 and {MAX_NAME_CHARS} characters"
-    );
-    ensure!(
-        !name.chars().any(char::is_control),
-        "Names cannot contain control characters"
-    );
-    Ok(name.to_owned())
+    Ok(validate_resume_name(name)?.to_owned())
 }
 
 fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {

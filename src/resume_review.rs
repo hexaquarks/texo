@@ -45,11 +45,12 @@ impl App {
             };
 
         let source = self.assistant_source();
-        match self
-            .session
-            .assistant
-            .submit(source, &self.session.editor.path, workspace)
-        {
+        match self.session.assistant.submit(
+            source,
+            &self.session.editor.path,
+            workspace,
+            Some(self.settings_path.clone()),
+        ) {
             Ok(()) => self.session.status.clear(),
             Err(error) => self.session.status = error.to_string(),
         }
@@ -93,6 +94,8 @@ impl App {
         {
             self.refresh_projects();
         }
+
+        self.session.assistant.receive_permission();
 
         if let Some(result) = self.session.assistant.poll() {
             match result {

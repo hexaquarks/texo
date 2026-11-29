@@ -1,9 +1,10 @@
 use std::{
-    io::{Read, Write},
+    fs::{File, OpenOptions, TryLockError},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
@@ -16,6 +17,18 @@ pub struct Settings {
     pub keybindings: Keybindings,
     #[serde(default)]
     pub editor: EditorPreferences,
+    #[serde(default)]
+    pub file_permission_mode: FilePermissionMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FilePermissionMode {
+    #[default]
+    Ask,
+    ApproveSearches,
+    FullAccess,
+    WorkspaceOnly,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -77,21 +90,13 @@ impl Settings {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
-            Err(error) => return Err(error).context("Could not read settings"),
-        };
-        let mut bytes = Vec::new();
-        file.take(MAX_SETTINGS_BYTES + 1).read_to_end(&mut bytes)?;
-        ensure!(
-            bytes.len() as u64 <= MAX_SETTINGS_BYTES,
-            "Settings file is too large"
-        );
+        match read_settings_text(path)? {
+            Some(text) => Self::parse(&text),
+            None => Ok(Self::default()),
+        }
+    }
 
-        let text = std::str::from_utf8(&bytes).context("Config must be UTF-8 text")?;
+    fn parse(text: &str) -> Result<Self> {
         let settings: Self = toml_edit::de::from_str(text).map_err(|_| {
             anyhow::anyhow!("Invalid config.toml. Check the setting names and TOML syntax")
         })?;
@@ -101,37 +106,59 @@ impl Settings {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         crate::keybindings::Prefix::new(&self.keybindings.prefix)?;
-        // Validate existing contents before editing them, and retain user comments.
-        Self::load(path)?;
-        let mut document = match std::fs::read_to_string(path) {
-            Ok(text) => text
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(|_| anyhow::anyhow!("Invalid config.toml. Check the TOML syntax"))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                toml_edit::DocumentMut::new()
+        Self::update_document(path, |document| {
+            if let Some(folder) = &self.resume_folder {
+                replace_config_value(
+                    &mut document["resume_folder"],
+                    folder.to_string_lossy().as_ref(),
+                );
             }
-            Err(error) => return Err(error.into()),
-        };
-        if let Some(folder) = &self.resume_folder {
-            document["resume_folder"] = toml_edit::value(folder.to_string_lossy().as_ref());
-        }
-        document["keybindings"]["prefix"] = toml_edit::value(&self.keybindings.prefix);
+            replace_config_value(
+                &mut document["keybindings"]["prefix"],
+                self.keybindings.prefix.as_str(),
+            );
+            replace_config_value(&mut document["editor"]["soft_wrap"], self.editor.soft_wrap);
+            replace_config_value(
+                &mut document["editor"]["mode"],
+                self.editor.mode.label().to_lowercase(),
+            );
+        })
+    }
 
-        document["editor"]["soft_wrap"] = toml_edit::value(self.editor.soft_wrap);
-        document["editor"]["mode"] = toml_edit::value(self.editor.mode.label().to_lowercase());
+    pub fn save_file_permission_mode(path: &Path, mode: FilePermissionMode) -> Result<()> {
+        let mode = mode.serialize(toml_edit::ser::ValueSerializer::new())?;
+        Self::update_document(path, |document| {
+            replace_config_value(&mut document["file_permission_mode"], mode);
+        })
+    }
 
-        let text = document.to_string();
-        ensure!(
-            text.len() as u64 <= MAX_SETTINGS_BYTES,
-            "Settings file is too large"
-        );
+    fn update_document(
+        path: &Path,
+        update: impl FnOnce(&mut toml_edit::DocumentMut),
+    ) -> Result<()> {
+        with_settings_lock(path, |parent| {
+            let mut document = match read_settings_text(path)? {
+                Some(text) => {
+                    Self::parse(&text)?;
+                    text.parse::<toml_edit::DocumentMut>()
+                        .context("Could not edit config.toml")?
+                }
+                None => toml_edit::DocumentMut::new(),
+            };
 
-        let parent = path.parent().context("Settings need a parent folder")?;
-        std::fs::create_dir_all(parent).context("Could not create the settings folder")?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        file.write_all(text.as_bytes())?;
-        file.persist(path).context("Could not save settings")?;
-        Ok(())
+            update(&mut document);
+
+            let text = document.to_string();
+            ensure!(
+                text.len() as u64 <= MAX_SETTINGS_BYTES,
+                "Settings file is too large"
+            );
+
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            file.write_all(text.as_bytes())?;
+            file.persist(path).context("Could not save settings")?;
+            Ok(())
+        })
     }
 
     pub fn ensure_file(path: &Path) -> Result<()> {
@@ -139,19 +166,93 @@ impl Settings {
             return Ok(());
         }
 
-        let parent = path.parent().context("Config needs a parent folder")?;
-        std::fs::create_dir_all(parent)?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        let defaults = concat!(
-            "resume_folder = \"~/resumes\"\n\n",
-            "[keybindings]\nprefix = \"ctrl+x\"\n\n",
-            "[editor]\nsoft_wrap = true\nmode = \"standard\"\n",
-        );
-        file.write_all(defaults.as_bytes())?;
-        file.persist_noclobber(path)
-            .context("Could not create config.toml")?;
-        Ok(())
+        with_settings_lock(path, |parent| {
+            if path.exists() {
+                return Ok(());
+            }
+
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            let defaults = concat!(
+                "resume_folder = \"~/resumes\"\n\n",
+                "[keybindings]\nprefix = \"ctrl+x\"\n\n",
+                "[editor]\nsoft_wrap = true\nmode = \"standard\"\n",
+            );
+            file.write_all(defaults.as_bytes())?;
+            file.persist_noclobber(path)
+                .context("Could not create config.toml")?;
+            Ok(())
+        })
     }
+}
+
+fn replace_config_value(item: &mut toml_edit::Item, value: impl Into<toml_edit::Value>) {
+    let mut value = value.into();
+    if let Some(current) = item.as_value() {
+        *value.decor_mut() = current.decor().clone();
+    }
+    *item = toml_edit::Item::Value(value);
+}
+
+fn read_settings_text(path: &Path) -> Result<Option<String>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("Could not read settings"),
+    };
+
+    let mut bytes = Vec::new();
+    file.take(MAX_SETTINGS_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_SETTINGS_BYTES,
+        "Settings file is too large"
+    );
+
+    let text = String::from_utf8(bytes).context("Config must be UTF-8 text")?;
+    Ok(Some(text))
+}
+
+fn with_settings_lock(path: &Path, update: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut lock_name = path
+        .file_name()
+        .context("Settings need a file name")?
+        .to_os_string();
+    lock_name.push(".lock");
+    let lock_path = parent.join(lock_name);
+
+    std::fs::create_dir_all(parent).context("Could not create the settings folder")?;
+    // The config file is replaced on save. Keep the lock on a separate file that stays in place.
+    match std::fs::symlink_metadata(&lock_path) {
+        Ok(metadata) => ensure!(metadata.is_file(), "Settings lock must be a regular file"),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("Could not inspect the settings lock"),
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .context("Could not open the settings lock")?;
+    ensure!(
+        lock.metadata()?.is_file(),
+        "Settings lock must be a regular file"
+    );
+
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            bail!("Settings are busy in another Texo window. Try again.")
+        }
+        Err(TryLockError::Error(error)) => return Err(error).context("Could not lock settings"),
+    }
+
+    let result = update(parent);
+    let _ = lock.unlock();
+    result
 }
 
 /// Ask macOS for a text editor rather than relying on a .toml file association.
@@ -363,6 +464,93 @@ mod editor_preference_tests {
         assert!(Settings::load(&path)?.editor.mode == EditingMode::Vim);
         std::fs::write(&path, "[editor]\nmode = \"invalid\"\n")?;
         assert!(Settings::load(&path).is_err());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod file_permission_mode_tests {
+    use super::*;
+
+    #[test]
+    fn config_writers_share_a_nonblocking_lock() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("config.toml");
+        let lock = std::fs::File::create(directory.path().join("config.toml.lock"))?;
+        lock.try_lock()?;
+
+        let original = "# Keep this comment\n[keybindings]\nprefix = \"ctrl+a\" # Keep this too\n";
+        std::fs::write(&path, original)?;
+        let mut stale_settings = Settings::load(&path)?;
+        stale_settings.editor.mode = EditingMode::Vim;
+
+        assert!(
+            stale_settings
+                .save(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("busy")
+        );
+        assert!(
+            Settings::save_file_permission_mode(&path, FilePermissionMode::WorkspaceOnly)
+                .unwrap_err()
+                .to_string()
+                .contains("busy")
+        );
+        assert_eq!(std::fs::read_to_string(&path)?, original);
+
+        let missing = directory.path().join("other").join("config.toml");
+        std::fs::create_dir(missing.parent().unwrap())?;
+        let other_lock = std::fs::File::create(missing.with_file_name("config.toml.lock"))?;
+        other_lock.try_lock()?;
+        assert!(
+            Settings::ensure_file(&missing)
+                .unwrap_err()
+                .to_string()
+                .contains("busy")
+        );
+        assert!(!missing.exists());
+
+        lock.unlock()?;
+        Settings::save_file_permission_mode(&path, FilePermissionMode::WorkspaceOnly)?;
+        stale_settings.save(&path)?;
+
+        let saved = Settings::load(&path)?;
+        assert_eq!(
+            saved.file_permission_mode,
+            FilePermissionMode::WorkspaceOnly
+        );
+        assert!(saved.editor.mode == EditingMode::Vim);
+        assert_eq!(saved.keybindings.prefix, "ctrl+a");
+        let text = std::fs::read_to_string(path)?;
+        assert!(text.contains("# Keep this comment"));
+        assert!(text.contains("# Keep this too"));
+        Ok(())
+    }
+
+    #[test]
+    fn mode_defaults_to_ask_and_saving_preserves_other_config() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("config.toml");
+        let original = "# My keyboard shortcut\n[keybindings]\nprefix = \"ctrl+a\"\n";
+        std::fs::write(&path, original)?;
+        assert_eq!(
+            Settings::load(&path)?.file_permission_mode,
+            FilePermissionMode::Ask
+        );
+
+        Settings::save_file_permission_mode(&path, FilePermissionMode::WorkspaceOnly)?;
+        assert_eq!(
+            Settings::load(&path)?.file_permission_mode,
+            FilePermissionMode::WorkspaceOnly
+        );
+        assert!(std::fs::read_to_string(&path)?.contains(original));
+
+        Settings::default().save(&path)?;
+        assert_eq!(
+            Settings::load(&path)?.file_permission_mode,
+            FilePermissionMode::WorkspaceOnly
+        );
         Ok(())
     }
 }

@@ -12,7 +12,10 @@ use texo::{
     theme,
 };
 
-use super::Assistant;
+use super::{
+    Assistant,
+    permission_mode_picker::{PermissionModePicker, PickerAction},
+};
 
 const MAX_LIST_ROWS: u16 = 5;
 const REVOKE_BUTTON_WIDTH: u16 = 13;
@@ -22,7 +25,9 @@ impl Assistant {
     pub fn open_permissions_panel(&mut self, settings_path: &Path) {
         self.clear_transcript_selection();
         self.clear_input();
-        self.permissions_panel = Some(ChatPermissions::new(settings_path));
+        self.permissions_panel = Some(PermissionsPanel::Mode(PermissionModePicker::new(
+            settings_path,
+        )));
     }
 
     pub fn permissions_panel_open(&self) -> bool {
@@ -30,10 +35,6 @@ impl Assistant {
     }
 
     pub fn handle_permissions_panel(&mut self, event: &Event, chat_area: Rect) -> bool {
-        let Some(panel) = &mut self.permissions_panel else {
-            return false;
-        };
-
         let area = Self::permissions_panel_area(chat_area);
         match event {
             Event::Mouse(mouse) if area.contains(Position::new(mouse.column, mouse.row)) => {}
@@ -41,10 +42,52 @@ impl Assistant {
             _ => return false,
         }
 
-        if panel.handle(event, area) {
-            self.permissions_panel = None;
-        }
+        let Some(panel) = self.permissions_panel.take() else {
+            return false;
+        };
+
+        self.permissions_panel = match panel {
+            PermissionsPanel::Mode(mut picker) => match picker.handle(event, area) {
+                PickerAction::Stay => Some(PermissionsPanel::Mode(picker)),
+                PickerAction::Close => None,
+                PickerAction::SavedApprovals => {
+                    let grants = ChatPermissions::new(&picker.path);
+                    Some(PermissionsPanel::Saved { picker, grants })
+                }
+            },
+            PermissionsPanel::Saved { picker, mut grants } => {
+                if grants.handle(event, area) {
+                    Some(PermissionsPanel::Mode(picker))
+                } else {
+                    Some(PermissionsPanel::Saved { picker, grants })
+                }
+            }
+        };
         true
+    }
+}
+
+pub(super) enum PermissionsPanel {
+    Mode(PermissionModePicker),
+    Saved {
+        picker: PermissionModePicker,
+        grants: ChatPermissions,
+    },
+}
+
+impl PermissionsPanel {
+    pub(super) fn required_height(&self, width: u16) -> Option<u16> {
+        match self {
+            Self::Mode(picker) => Some(picker.required_height(width)),
+            Self::Saved { .. } => None,
+        }
+    }
+
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+        match self {
+            Self::Mode(picker) => picker.draw(frame, area),
+            Self::Saved { grants, .. } => grants.draw(frame, area),
+        }
     }
 }
 
@@ -107,7 +150,7 @@ impl ChatPermissions {
         }
     }
 
-    // Return true when Esc should restore the chat transcript and composer.
+    // Return true when Esc should go back to the mode picker.
     fn handle(&mut self, event: &Event, area: Rect) -> bool {
         let layout = PermissionLayout::new(area, self.grants.len());
         match event {

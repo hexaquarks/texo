@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::login::{LoginDialog, LoginResult, MODEL_LOGIN_REQUIRED};
 use anyhow::{Result, ensure};
@@ -14,7 +14,10 @@ use texo::{
     theme,
 };
 
-use crate::assistant_job::{AssistantJob, ConversationMessage};
+use crate::{
+    assistant_job::{AssistantJob, ConversationMessage},
+    file_permission_prompt::FilePermissionPrompt,
+};
 
 const SCROLL_LINES: usize = 3;
 const CHAT_COMMANDS: [(&str, &str); 5] = [
@@ -104,12 +107,13 @@ pub struct Assistant {
     messages: Vec<Message>,
     transcript: chat_transcript::Transcript,
     job: Option<AssistantJob>,
+    permission: Option<FilePermissionPrompt>,
     source_snapshot: String,
     proposed_edit: Option<ProposedEdit>,
     compiled_draft: Option<texo::sandbox::CompiledDraft>,
     scroll_from_bottom: usize,
     login: Option<LoginDialog>,
-    permissions_panel: Option<chat_permissions::ChatPermissions>,
+    permissions_panel: Option<chat_permissions::PermissionsPanel>,
     command_selection: usize,
     profile: Profile,
 }
@@ -127,6 +131,7 @@ impl Assistant {
             messages: Vec::new(),
             transcript: chat_transcript::Transcript::default(),
             job: None,
+            permission: None,
             source_snapshot: String::new(),
             proposed_edit: None,
             compiled_draft: None,
@@ -283,6 +288,7 @@ impl Assistant {
         source: String,
         path: &Path,
         workspace: Option<Box<dyn DocumentWorkspace>>,
+        settings_path: Option<PathBuf>,
     ) -> Result<()> {
         ensure!(
             !self.is_running(),
@@ -308,7 +314,7 @@ impl Assistant {
             content: prompt.clone(),
         });
 
-        let job = AssistantJob::start(&source, path, &conversation, workspace)?;
+        let job = AssistantJob::start(&source, path, &conversation, workspace, settings_path)?;
 
         self.messages.push(Message::new(MessageKind::User, prompt));
         self.input = new_input();
@@ -332,6 +338,52 @@ impl Assistant {
         sender
     }
 
+    #[cfg(test)]
+    pub fn pending_file_request(
+        &mut self,
+        requests: crate::assistant_permission::PermissionRequests,
+    ) -> std::sync::mpsc::Sender<crate::assistant_job::CompletedTask> {
+        let (job, sender) = AssistantJob::pending_with_permissions(Some(requests));
+        self.job = Some(job);
+
+        sender
+    }
+
+    pub fn receive_permission(&mut self) {
+        if self.permission.is_none() {
+            self.permission = self
+                .job
+                .as_ref()
+                .and_then(AssistantJob::poll_permission)
+                .map(FilePermissionPrompt::new);
+        }
+    }
+
+    pub fn permission_pending(&self) -> bool {
+        self.permission.is_some()
+    }
+
+    pub fn handle_permission_event(&mut self, event: Event, chat: Rect) {
+        let area = self.permission_area(chat);
+        let decision = self
+            .permission
+            .as_mut()
+            .and_then(|prompt| prompt.handle(event, area));
+        if let Some(decision) = decision
+            && let Some(prompt) = self.permission.take()
+        {
+            prompt.respond(decision);
+        }
+    }
+
+    pub fn end_file_access(&mut self) {
+        if let Some(job) = &mut self.job {
+            job.end_file_access();
+        }
+
+        self.permission = None;
+    }
+
     pub fn poll(&mut self) -> Option<Result<Option<CreatedReview>>> {
         if let Some(profile) = self.login.as_mut().and_then(LoginDialog::poll) {
             self.connected(profile);
@@ -339,6 +391,7 @@ impl Assistant {
 
         let completed = self.job.as_ref()?.poll()?;
         self.job = None;
+        self.permission = None;
         self.scroll_from_bottom = 0;
 
         let response = match completed.reply {
@@ -392,6 +445,7 @@ impl Assistant {
 
     pub fn cancel(&mut self) {
         if self.job.take().is_some() {
+            self.permission = None;
             self.messages.push(Message::new(
                 MessageKind::Cancelled,
                 "Request cancelled. You can send another message.".into(),
@@ -437,6 +491,8 @@ mod chat_markdown;
 
 #[path = "chat_permissions.rs"]
 mod chat_permissions;
+#[path = "permission_mode_picker.rs"]
+mod permission_mode_picker;
 
 #[path = "chat_transcript.rs"]
 mod chat_transcript;
