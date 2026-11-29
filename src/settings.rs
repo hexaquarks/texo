@@ -1,3 +1,5 @@
+mod permissions;
+
 use std::path::{Path, PathBuf};
 
 use ratatui::{
@@ -10,6 +12,8 @@ use ratatui::{
 use ratatui_textarea::TextArea;
 use texo::theme;
 
+use self::permissions::PermissionsDialog;
+
 use crate::{
     config::{EditingMode, EditorPreferences},
     dialog_ui::{ButtonFocus, FormLayout, buttons, field},
@@ -17,36 +21,39 @@ use crate::{
 };
 
 const DIALOG_WIDTH: u16 = 76;
-const DIALOG_HEIGHT: u16 = 20;
-const PAGE_ROWS: u16 = 16;
+const DIALOG_HEIGHT: u16 = 21;
+const PAGE_ROWS: u16 = 17;
 const EDITOR_HEADING_ROW: u16 = 0;
 const MODE_ROW: u16 = 1;
 const WRAP_ROW: u16 = 2;
 const WORKSPACE_HEADING_ROW: u16 = 4;
 const WORKSPACE_ROW: u16 = 5;
-const ADVANCED_HEADING_ROW: u16 = 7;
-const PREFIX_ROW: u16 = 8;
-const CONFIG_PATH_ROW: u16 = 9;
-const CONFIG_BUTTONS_ROW: u16 = 10;
-const MESSAGE_ROW: u16 = 11;
-const ACTIONS_ROW: u16 = 13;
-const HELP_ROW: u16 = 15;
+const FILE_PERMISSIONS_ROW: u16 = 6;
+const ADVANCED_HEADING_ROW: u16 = 8;
+const PREFIX_ROW: u16 = 9;
+const CONFIG_PATH_ROW: u16 = 10;
+const CONFIG_BUTTONS_ROW: u16 = 11;
+const MESSAGE_ROW: u16 = 12;
+const ACTIONS_ROW: u16 = 14;
+const HELP_ROW: u16 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsControl {
     Mode,
     Wrap,
     ChangeFolder,
+    FilePermissions,
     OpenConfig,
     ReloadConfig,
     Cancel,
     Apply,
 }
 
-const CONTROLS: [SettingsControl; 7] = [
+const CONTROLS: [SettingsControl; 8] = [
     SettingsControl::Mode,
     SettingsControl::Wrap,
     SettingsControl::ChangeFolder,
+    SettingsControl::FilePermissions,
     SettingsControl::OpenConfig,
     SettingsControl::ReloadConfig,
     SettingsControl::Cancel,
@@ -97,6 +104,7 @@ pub struct SettingsDialog {
     pub reload_folder: bool,
     pub focus: SettingsControl,
     root: PathBuf,
+    permissions: Option<PermissionsDialog>,
     completion: PathCompletion,
     folder_focus: FolderControl,
 }
@@ -120,6 +128,7 @@ impl SettingsDialog {
             reload_folder: false,
             focus: SettingsControl::Mode,
             root: root.to_path_buf(),
+            permissions: None,
             completion: PathCompletion::default(),
             folder_focus: FolderControl::Destination,
         }
@@ -180,6 +189,7 @@ impl SettingsDialog {
             SettingsControl::Mode => MODE_ROW,
             SettingsControl::Wrap => WRAP_ROW,
             SettingsControl::ChangeFolder => WORKSPACE_ROW,
+            SettingsControl::FilePermissions => FILE_PERMISSIONS_ROW,
             SettingsControl::OpenConfig | SettingsControl::ReloadConfig => CONFIG_BUTTONS_ROW,
             SettingsControl::Cancel | SettingsControl::Apply => ACTIONS_ROW,
         }
@@ -217,7 +227,9 @@ impl SettingsDialog {
         let (offset, width) = match control {
             SettingsControl::Mode => (row.width.saturating_sub(18), 18),
             SettingsControl::Wrap => (row.width.saturating_sub(13), 13),
-            SettingsControl::ChangeFolder => (row.width.saturating_sub(11), 11),
+            SettingsControl::ChangeFolder | SettingsControl::FilePermissions => {
+                (row.width.saturating_sub(11), 11)
+            }
             SettingsControl::OpenConfig => (0, 15),
             SettingsControl::ReloadConfig => (17, 17),
             SettingsControl::Cancel => (row.width.saturating_sub(28), 10),
@@ -233,6 +245,9 @@ impl SettingsDialog {
                 self.editor_preferences.soft_wrap = !self.editor_preferences.soft_wrap
             }
             SettingsControl::ChangeFolder => return Some(SettingsAction::ChangeFolder),
+            SettingsControl::FilePermissions => {
+                self.permissions = Some(PermissionsDialog::new(&self.config_path));
+            }
             SettingsControl::OpenConfig => return Some(SettingsAction::OpenConfig),
             SettingsControl::ReloadConfig => return Some(SettingsAction::ReloadConfig),
             SettingsControl::Cancel => return Some(SettingsAction::Cancel),
@@ -256,12 +271,14 @@ impl SettingsDialog {
         self.focus = match (self.focus, direction) {
             (Mode, 'j') => Wrap,
             (Wrap, 'j') => ChangeFolder,
-            (ChangeFolder, 'j') => OpenConfig,
+            (ChangeFolder, 'j') => FilePermissions,
+            (FilePermissions, 'j') => OpenConfig,
             (OpenConfig, 'j') => Cancel,
             (ReloadConfig, 'j') => Apply,
             (Wrap, 'k') => Mode,
             (ChangeFolder, 'k') => Wrap,
-            (OpenConfig | ReloadConfig, 'k') => ChangeFolder,
+            (FilePermissions, 'k') => ChangeFolder,
+            (OpenConfig | ReloadConfig, 'k') => FilePermissions,
             (Cancel, 'k') => OpenConfig,
             (Apply, 'k') => ReloadConfig,
             (OpenConfig, 'l') => ReloadConfig,
@@ -273,6 +290,13 @@ impl SettingsDialog {
     }
 
     pub fn handle_event(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        if let Some(permissions) = &mut self.permissions {
+            if permissions.handle(event, screen) {
+                self.permissions = None;
+            }
+            return None;
+        }
+
         if self.folder_open {
             return self.handle_folder_event(event, screen);
         }
@@ -459,6 +483,11 @@ impl SettingsDialog {
     }
 
     pub fn draw(&self, frame: &mut Frame) {
+        if let Some(permissions) = &self.permissions {
+            permissions.draw(frame);
+            return;
+        }
+
         if self.folder_open {
             self.draw_folder(frame);
             return;
@@ -489,6 +518,7 @@ impl SettingsDialog {
         for (row, text) in [
             (MODE_ROW, "Input mode"),
             (WRAP_ROW, "Soft wrap"),
+            (FILE_PERMISSIONS_ROW, "File permissions"),
             (PREFIX_ROW, "Prefix key"),
         ] {
             frame.render_widget(Paragraph::new(text), self.row(screen, row, 1));
@@ -501,7 +531,7 @@ impl SettingsDialog {
         );
         frame.render_widget(Paragraph::new(folder_text), folder_row);
         frame.render_widget(
-            Paragraph::new(format!("{} · config file", self.prefix_label))
+            Paragraph::new(format!("{} in config file", self.prefix_label))
                 .alignment(Alignment::Right)
                 .style(theme::muted()),
             self.row(screen, PREFIX_ROW, 1),
@@ -526,6 +556,7 @@ impl SettingsDialog {
                     }
                 }
                 SettingsControl::ChangeFolder => "Change…",
+                SettingsControl::FilePermissions => "Review…",
                 SettingsControl::OpenConfig => "Open config",
                 SettingsControl::ReloadConfig => "Reload config",
                 SettingsControl::Cancel => "Cancel",
@@ -565,7 +596,7 @@ impl SettingsDialog {
             self.row(screen, MESSAGE_ROW, 2),
         );
         frame.render_widget(
-            Paragraph::new("h/j/k/l / Tab move · Space toggle · Esc cancel").style(theme::muted()),
+            Paragraph::new("h/j/k/l or Tab move   Space select   Esc cancel").style(theme::muted()),
             self.row(screen, HELP_ROW, 1),
         );
     }

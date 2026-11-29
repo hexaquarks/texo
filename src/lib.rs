@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod auth;
 pub mod compiler;
+pub mod file_permissions;
 pub mod llm;
 mod page_thumbnail;
 pub mod pdf;
