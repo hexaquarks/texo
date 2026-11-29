@@ -175,14 +175,18 @@ impl App {
 
         if self.focus == Focus::Assistant && self.session.assistant.permission_pending() {
             match &event {
-                Event::Key(key)
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    let chat = pane_content(self.workspace_layout(area).assistant);
-                    self.session.assistant.handle_permission_event(event, chat);
-                    return false;
+                Event::Key(key) => {
+                    let control_navigation = key.modifiers == KeyModifiers::CONTROL
+                        && matches!(key.code, KeyCode::Char('n' | 'p'));
+                    if control_navigation
+                        || !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    {
+                        let chat = pane_content(self.workspace_layout(area).assistant);
+                        self.session.assistant.handle_permission_event(event, chat);
+                        return false;
+                    }
                 }
                 Event::Paste(_) => return false,
                 _ => {}

@@ -582,9 +582,13 @@ test('the agent finds an uppercase PDF in Downloads and imports it after file ap
         await terminal.getByText('Search for resume files').expect();
         await terminal.press('Tab', 'Enter');
         await terminal.getByText('Import .pdf file').expect();
-        await terminal.getByText('Morgan.PDF').expect();
+        await terminal.getByText('Avery Morgan.PDF').expect();
+        await terminal.getByText('Workspace "resumes"').expect();
+        await terminal.getByText('Path "/private').expect({ not: true });
+        await terminal.getByText('Tab').expect({ not: true });
+        await terminal.getByText('selected provider').expect({ not: true });
         await terminal.screenshot(join(ARTIFACTS, 'assistant-pdf-import-approval.png'));
-        await terminal.press('Tab', 'Enter');
+        await terminal.press('Ctrl+n', 'Ctrl+n', 'Ctrl+p', 'Enter');
         await terminal.getByText('Fixture imported Avery Morgan PDF.').expect();
         await terminal.getByText('PDF current').expect();
         await terminal.screenshot(join(ARTIFACTS, 'assistant-pdf-import-result.png'));
@@ -596,6 +600,8 @@ test('the agent finds an uppercase PDF in Downloads and imports it after file ap
         assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
         assert.deepEqual(await readFile(source), await readFile(fixture));
         assert.ok(!(await readdir(project)).includes(filename));
+        const rememberedApprovals = join(root, 'config/texo/file-permissions.json');
+        await assert.rejects(readFile(rememberedApprovals), { code: 'ENOENT' });
     }, {
         prepare: async root => {
             const fixtureEnvironment = await prepare(root);
