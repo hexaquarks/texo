@@ -173,7 +173,25 @@ impl App {
             self.prefix.cancel();
         }
 
-        if self.route_permissions_panel(&event, area) {
+        if self.focus == Focus::Assistant && self.session.assistant.permission_pending() {
+            match &event {
+                Event::Key(key)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    let chat = pane_content(self.workspace_layout(area).assistant);
+                    self.session.assistant.handle_permission_event(event, chat);
+                    return false;
+                }
+                Event::Paste(_) => return false,
+                _ => {}
+            }
+        }
+
+        if !self.session.assistant.permission_pending()
+            && self.route_permissions_panel(&event, area)
+        {
             return false;
         }
 
@@ -264,6 +282,25 @@ impl App {
     fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) {
         if self.handle_pane_drag(mouse, area) {
             return;
+        }
+
+        if self.session.assistant.permission_pending() {
+            let chat = pane_content(self.workspace_layout(area).assistant);
+            let position = Position::new(mouse.column, mouse.row);
+            if self
+                .session
+                .assistant
+                .permission_area(chat)
+                .contains(position)
+            {
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                    self.focus = Focus::Assistant;
+                }
+                self.session
+                    .assistant
+                    .handle_permission_event(Event::Mouse(mouse), chat);
+                return;
+            }
         }
 
         if self.focus == Focus::Assistant {
@@ -693,7 +730,9 @@ impl App {
         match key.code {
             KeyCode::Char('j') => {
                 if self.focus == Focus::Assistant {
-                    self.session.assistant.input.insert_newline();
+                    if !self.session.assistant.permission_pending() {
+                        self.session.assistant.input.insert_newline();
+                    }
                 } else {
                     self.focus = Focus::Assistant;
                 }

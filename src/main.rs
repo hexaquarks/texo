@@ -2,11 +2,15 @@ mod actions;
 mod app;
 mod assistant;
 mod assistant_job;
+mod assistant_permission;
+#[cfg(test)]
+mod assistant_permission_tests;
 mod build_diagnostics;
 mod clipboard;
 mod config;
 mod dialog_ui;
 mod editor;
+mod file_permission_prompt;
 mod history;
 mod keybindings;
 mod label_dialog;

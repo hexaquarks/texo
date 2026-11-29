@@ -224,6 +224,9 @@ mod app_input_tests;
 #[path = "build_diagnostics_tests.rs"]
 mod build_diagnostics_tests;
 #[cfg(test)]
+#[path = "file_access_lifecycle_tests.rs"]
+mod file_access_lifecycle_tests;
+#[cfg(test)]
 #[path = "label_tests.rs"]
 mod label_tests;
 #[cfg(test)]

@@ -27,20 +27,30 @@ impl App {
         let mut layout =
             WorkspaceLayout::with_sizes(area, self.projects_visible, self.focus, &self.pane_sizes);
 
-        // Give unused chat rows back to the source while keeping the review exchange together.
-        if self.session.proposal_review.is_some()
-            && !self.session.assistant.login_open()
+        if !self.session.assistant.login_open()
             && self.pane_sizes.editor.is_none()
             && !layout.editor.is_empty()
             && !layout.assistant.is_empty()
         {
+            let assistant = &self.session.assistant;
+            let chat = pane_content(layout.assistant);
             let combined_height = layout.editor.height + layout.assistant.height;
-            let chat_height = self
-                .session
-                .assistant
-                .review_height(pane_content(layout.assistant))
-                .saturating_add(2)
-                .min(combined_height / 2);
+            let chat_height = if let Some(needed) = assistant.required_permission_height(chat) {
+                // Show the approved scope while keeping the editor visible above the request.
+                let available = combined_height - MIN_EDITOR_HEIGHT.min(layout.editor.height);
+                needed
+                    .saturating_add(2)
+                    .clamp(layout.assistant.height, available)
+            } else if self.session.proposal_review.is_some() {
+                // Give unused chat rows back to the source during review.
+                assistant
+                    .review_height(chat)
+                    .saturating_add(2)
+                    .min(combined_height / 2)
+            } else {
+                layout.assistant.height
+            };
+
             layout.editor.height = combined_height - chat_height;
             layout.assistant.y = layout.editor.bottom();
             layout.assistant.height = chat_height;
@@ -397,7 +407,8 @@ impl App {
     pub(super) fn draw_assistant(&mut self, frame: &mut Frame, area: Rect) {
         let reviewing = self.session.proposal_review.is_some()
             && !self.session.assistant.login_open()
-            && !self.session.assistant.permissions_panel_open();
+            && !self.session.assistant.permissions_panel_open()
+            && !self.session.assistant.permission_pending();
         self.session.assistant.draw(
             frame,
             area,

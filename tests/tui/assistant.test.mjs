@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join, delimiter } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { ARTIFACTS, createResume, documentPath, paste, prefix, withTexo } from './helpers.mjs';
+import { ARTIFACTS, RESUME, createResume, documentPath, paste, prefix, withTexo } from './helpers.mjs';
 
 const run = promisify(execFile);
 const POLL_INTERVAL_MS = 20;
@@ -485,4 +485,75 @@ test('assistant Markdown copies across a wrapped link to the OS clipboard', {
         assert.equal(copied, 'Open Source Initiative license text (https://opensource.org/license/mit');
         await terminal.getByText(draft).expect();
     }, { prepare, env: { NO_COLOR: '' } });
+});
+
+test('external resume permissions support deny, once, remember, revoke, and import', async () => {
+    await withTexo('assistant-file-permissions', async ({ terminal, root, workspace, restart }) => {
+        const external = join(root, 'external-resumes');
+        await mkdir(external);
+        const selected = join(external, 'selected.tex');
+        await writeFile(selected, RESUME);
+        await writeFile(join(external, 'notes.txt'), 'An unrelated file.');
+
+        const search = stage => `Find fixture resumes (${stage})`;
+        const denied = stage => `Fixture file permission denied (${stage}).`;
+        const found = stage => `Fixture found one TeX file (${stage}).`;
+        const prompt = 'Search for .tex files';
+
+        await ask(terminal, search('deny'));
+        await terminal.getByText(prompt).expect();
+        await terminal.screenshot(join(ARTIFACTS, 'resume-file-permission-search.png'));
+
+        await terminal.resize(40, 24);
+        await terminal.getByText('Allow and remember').expect();
+        await terminal.getByText('Workspace').expect();
+        await terminal.press('Down', 'Down', 'Down', 'Down');
+        await terminal.getByText('selected provider.').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'resume-file-permission-compact.png'));
+        await terminal.resize(120, 35);
+
+        await terminal.press('Enter');
+        await terminal.getByText(denied('deny')).expect();
+
+        await ask(terminal, search('once'));
+        await terminal.getByText(prompt).expect();
+        await terminal.press('Tab', 'Enter');
+        await terminal.getByText(found('once')).expect();
+
+        await ask(terminal, search('remember'));
+        await terminal.getByText(prompt).expect();
+        await terminal.press('Tab', 'Tab', 'Enter');
+        await terminal.getByText(found('remember')).expect();
+
+        await restart();
+        await ask(terminal, search('repeat'));
+        await terminal.getByText(found('repeat')).expect();
+
+        await ask(terminal, '/permissions');
+        await terminal.getByText('Remembered file permissions').expect();
+        await terminal.getByText('external-resumes').first().expect();
+        await terminal.press('Delete');
+        await terminal.getByText('Permission revoked.').expect();
+        await terminal.press('Escape');
+
+        await ask(terminal, search('revoked'));
+        await terminal.getByText(prompt).expect();
+        await terminal.press('Enter');
+        await terminal.getByText(denied('revoked')).expect();
+
+        await ask(terminal, 'Import the selected fixture resume');
+        await terminal.getByText('Import .tex file').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'resume-file-permission-import.png'));
+        await terminal.press('Tab', 'Enter');
+        await terminal.getByText('PDF current').expect();
+        await terminal.getByText('ready for review.').expect();
+        await terminal.getByText('Fixture imported one TeX file.').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'resume-file-import-review.png'));
+
+        const document = await documentPath(workspace);
+        assert.equal(await readFile(document, 'utf8'), RESUME);
+        assert.equal(await readFile(selected, 'utf8'), RESUME);
+        const projectFiles = await readdir(join(workspace, 'imported-fixture'));
+        assert.ok(!projectFiles.includes('notes.txt'));
+    }, { prepare });
 });

@@ -1,6 +1,6 @@
 use std::sync::{Arc, atomic::Ordering};
 
-use texo::{preview::Preview, resume_tools::DocumentWorkspace};
+use texo::{file_permissions::FilePermissions, preview::Preview, resume_tools::DocumentWorkspace};
 
 use super::{App, Focus};
 use crate::{
@@ -45,11 +45,13 @@ impl App {
             };
 
         let source = self.assistant_source();
-        match self
-            .session
-            .assistant
-            .submit(source, &self.session.editor.path, workspace)
-        {
+        let permissions = FilePermissions::new(&self.settings_path);
+        match self.session.assistant.submit(
+            source,
+            &self.session.editor.path,
+            workspace,
+            Some(permissions),
+        ) {
             Ok(()) => self.session.status.clear(),
             Err(error) => self.session.status = error.to_string(),
         }
@@ -93,6 +95,8 @@ impl App {
         {
             self.refresh_projects();
         }
+
+        self.session.assistant.receive_permission();
 
         if let Some(result) = self.session.assistant.poll() {
             match result {

@@ -22,6 +22,7 @@ test('remembered file permissions show their scope and revoke immediately across
         await terminal.getByText('Sample resume.tex').first().expect();
         await terminal.getByText('List names').expect();
         await terminal.getByText('Workspace', { whitespace: 'exact' }).first().expect();
+        await terminal.press('PageDown');
         await terminal.getByText('resumes"').expect();
         await terminal.screenshot(join(ARTIFACTS, 'chat-remembered-permissions.png'));
 

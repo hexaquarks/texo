@@ -761,6 +761,9 @@ impl App {
         self.restore_workspace_panes();
         target.column_expansion = None;
 
+        // A background session cannot ask the user for file access.
+        self.session.assistant.end_file_access();
+
         // Late results stay with the editor, undo stack, chat, and preview that requested them.
         let previous = std::mem::replace(&mut self.session, target);
         self.sessions.insert(previous.editor.path.clone(), previous);

@@ -18,9 +18,12 @@ pub use texo::llm::AssistantReply;
 use texo::{
     agent::{self, AgentTurn},
     auth::{CODEX_STATUS_TIMEOUT, Keychain, Profile, Provider, codex_command, resolve_key},
+    file_permissions::FilePermissions,
     llm,
     resume_tools::{DocumentSummary, DocumentWorkspace, ResumeTools},
 };
+
+use crate::assistant_permission::{PermissionRequest, PermissionRequests, permission_channel};
 
 const REQUEST_TIMEOUT: Duration = llm::REQUEST_TIMEOUT;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -88,6 +91,7 @@ pub struct AssistantJob {
     result: Receiver<CompletedTask>,
     cancelled: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    permission_requests: Option<PermissionRequests>,
 }
 
 impl AssistantJob {
@@ -96,6 +100,7 @@ impl AssistantJob {
         path: &Path,
         messages: &[ConversationMessage],
         workspace: Option<Box<dyn DocumentWorkspace>>,
+        remembered_permissions: Option<FilePermissions>,
     ) -> Result<Self> {
         let prompt = build_prompt(source, path, messages)?;
 
@@ -109,9 +114,16 @@ impl AssistantJob {
                 .context("Resume needs a parent folder")?
                 .to_owned(),
         );
-        if let Some(workspace) = workspace {
-            tools = tools.in_workspace(workspace);
-        }
+        let permission_requests = if let Some(workspace) = workspace {
+            let (access, requests) = permission_channel(remembered_permissions);
+            tools = tools
+                .in_workspace(workspace)
+                .with_external_access(Box::new(access));
+
+            Some(requests)
+        } else {
+            None
+        };
 
         let (sender, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -127,19 +139,38 @@ impl AssistantJob {
             result,
             cancelled,
             worker: Some(worker),
+            permission_requests,
         })
     }
 
     #[cfg(test)]
     pub fn pending() -> (Self, mpsc::Sender<CompletedTask>) {
+        Self::pending_with_permissions(None)
+    }
+
+    #[cfg(test)]
+    pub fn pending_with_permissions(
+        permission_requests: Option<PermissionRequests>,
+    ) -> (Self, mpsc::Sender<CompletedTask>) {
         let (sender, result) = mpsc::channel();
         let job = Self {
             result,
             cancelled: Arc::new(AtomicBool::new(false)),
             worker: None,
+            permission_requests,
         };
 
         (job, sender)
+    }
+
+    pub fn poll_permission(&self) -> Option<PermissionRequest> {
+        self.permission_requests.as_ref()?.poll()
+    }
+
+    pub fn end_file_access(&mut self) {
+        if let Some(requests) = self.permission_requests.take() {
+            requests.close();
+        }
     }
 
     pub fn poll(&self) -> Option<CompletedTask> {
@@ -155,7 +186,9 @@ impl AssistantJob {
 
 impl Drop for AssistantJob {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.cancelled.store(true, Ordering::Release);
+        self.end_file_access();
+
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
