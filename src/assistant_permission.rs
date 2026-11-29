@@ -108,6 +108,15 @@ impl ExternalAccess for FileAccess {
     }
 
     fn authorize(&self, permission: &FilePermission, cancelled: &AtomicBool) -> Result<()> {
+        self.authorize_checked(permission, cancelled, &|| Ok(()))
+    }
+
+    fn authorize_checked(
+        &self,
+        permission: &FilePermission,
+        cancelled: &AtomicBool,
+        verify_target: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
         self.check_active(cancelled)?;
         let mode = self.mode()?;
         ensure!(
@@ -124,14 +133,16 @@ impl ExternalAccess for FileAccess {
             && permission.operation() == FileOperation::ListDirectory
             && user_named_folder(&self.user_message, permission.path());
         if mode == FilePermissionMode::FullAccess || auto_search {
-            return self.check_active(cancelled);
+            self.check_active(cancelled)?;
+            return verify_target();
         }
 
         let store = self.settings_path.as_deref().map(FilePermissions::new);
         if let Some(store) = &store
             && store.is_remembered(permission)?
         {
-            return self.check_active(cancelled);
+            self.check_active(cancelled)?;
+            return verify_target();
         }
 
         let decision = self.request_decision(permission, cancelled)?;
@@ -146,6 +157,9 @@ impl ExternalAccess for FileAccess {
                     self.mode()? == mode,
                     "File permission mode changed. Request access again."
                 );
+                verify_target()?;
+                self.check_active(cancelled)?;
+
                 if decision == PermissionDecision::Remember {
                     store
                         .context("Remembering file permissions is unavailable")?

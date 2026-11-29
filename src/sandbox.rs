@@ -216,7 +216,7 @@ pub const MAX_PROJECT_MANIFEST_BYTES: u64 = 16 * 1024;
 
 /// A nested entrypoint may include assets elsewhere in its own project, never in a sibling project.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn project_root(directory: &Path) -> PathBuf {
+pub(crate) fn project_root(directory: &Path) -> PathBuf {
     #[derive(serde::Deserialize)]
     struct CompileManifest {
         entrypoint: PathBuf,

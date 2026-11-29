@@ -12,6 +12,17 @@ const MAX_MATCHES: usize = 40;
 
 pub trait ExternalAccess: Send {
     fn authorize(&self, scope: &FilePermission, cancelled: &AtomicBool) -> Result<()>;
+    /// Recheck the pinned object after authorization and before saving any new grant.
+    fn authorize_checked(
+        &self,
+        scope: &FilePermission,
+        cancelled: &AtomicBool,
+        verify_target: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        self.authorize(scope, cancelled)?;
+        verify_target()
+    }
+
     fn check_active(&self, cancelled: &AtomicBool) -> Result<()>;
 
     /// Reject external paths before the tool inspects their existence or type.

@@ -237,3 +237,45 @@ fn workspace_only_denies_before_probing_outside_paths() -> Result<()> {
     assert!(requests.poll().is_none());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn remembering_a_replaced_import_target_leaves_no_grant() -> Result<()> {
+    use serde_json::json;
+    use texo::{file_permissions::FilePermissions, resume_tools::ResumeTools, tools::ToolSet};
+
+    use crate::assistant_permission::PermissionDecision;
+
+    let (workspace, app) = application()?;
+    let external = tempfile::tempdir()?;
+    let root = external.path().canonicalize()?;
+    let source = root.join("selected.tex");
+    let replacement = root.join("replacement.tex");
+    fs::write(&source, "Synthetic original")?;
+    fs::write(&replacement, "Synthetic replacement")?;
+
+    let settings = workspace.path().join("config.toml");
+    let store = FilePermissions::new(&settings);
+    let (access, requests) = permission_channel(Some(settings), "");
+    let mut tools = ResumeTools::new("resume.tex".into(), String::new())
+        .in_workspace(Box::new(app.assistant_workspace()?))
+        .with_external_access(Box::new(access));
+    let args = json!({"path": source, "name": "Synthetic import"});
+
+    thread::scope(|thread| {
+        let worker = thread
+            .spawn(move || tools.execute("import_resume_file", &args, &AtomicBool::new(false)));
+        let request = requests.recv_timeout(WAIT_LIMIT)?;
+        let changed = fs::rename(replacement, &source);
+        request.respond(PermissionDecision::Remember);
+        let error = worker.join().unwrap().unwrap_err();
+
+        changed?;
+        assert!(error.to_string().contains("path changed during approval"));
+        assert!(
+            store.list()?.is_empty(),
+            "A replacement must never receive a grant"
+        );
+        Ok(())
+    })
+}

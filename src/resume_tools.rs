@@ -6,6 +6,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::{
     external_resume::{self, ExternalAccess, MAX_FILTER_BYTES, MAX_PATH_BYTES},
@@ -52,6 +53,7 @@ pub struct ResumeTools {
     directory: Option<PathBuf>,
     workspace: Option<Box<dyn DocumentWorkspace>>,
     external_access: Option<Box<dyn ExternalAccess>>,
+    external_import_id: Option<String>,
     pub created_for_review: Option<DocumentSummary>,
 }
 
@@ -65,6 +67,7 @@ impl ResumeTools {
             directory: None,
             workspace: None,
             external_access: None,
+            external_import_id: None,
             created_for_review: None,
         }
     }
@@ -126,6 +129,7 @@ impl ResumeTools {
         if let Some(id) = request.document_id.as_deref()
             && id != CURRENT_DOCUMENT_ID
         {
+            self.check_import_source(id)?;
             let (document, source) = self.workspace()?.read(id)?;
             let is_draft = source.is_none();
             return bounded_document_result(json!({
@@ -146,6 +150,21 @@ impl ResumeTools {
             "tex": self.draft,
             "has_proposal": self.has_proposal()
         }))
+    }
+
+    fn check_import_source(&self, id: &str) -> Result<()> {
+        if let Some(imported) = &self.external_import_id {
+            // The workspace accepts every spelling of a project UUID.
+            let same_document = imported == id
+                || Uuid::parse_str(imported)
+                    .is_ok_and(|imported| Uuid::parse_str(id).is_ok_and(|id| imported == id));
+            ensure!(
+                !same_document,
+                "The imported resume is available to read in the next chat request"
+            );
+        }
+
+        Ok(())
     }
 
     fn external_files(&self) -> Option<(&Path, &dyn ExternalAccess)> {
@@ -183,11 +202,16 @@ impl ResumeTools {
             .external_files()
             .context("File import is unavailable")?;
 
+        let outside_workspace = !Path::new(&request.path).starts_with(root);
         let tex = external_resume::read_source(root, &request.path, access, cancelled)?;
         validate_source(&tex)?;
         access.check_active(cancelled)?;
 
         let created = self.workspace()?.create(name, None, Some(&tex))?;
+        if outside_workspace {
+            self.external_import_id = Some(created.id.clone());
+        }
+
         let result = json!({
             "created": created,
             "saved": true,
@@ -205,6 +229,10 @@ impl ResumeTools {
 
         if let Some(tex) = &request.tex {
             validate_source(tex)?;
+        }
+
+        if let Some(source_id) = &request.source_document_id {
+            self.check_import_source(source_id)?;
         }
 
         let created = self.workspace()?.create(
@@ -446,6 +474,18 @@ impl ToolSet for ResumeTools {
                     .as_ref()
                     .ok_or_else(|| anyhow!("No resume folder selected"))?;
 
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                if self.external_import_id.is_some()
+                    && let Some(root) = self.workspace()?.external_file_root()
+                {
+                    // A loose resume can compile with the whole workspace as its asset root.
+                    let build_root = crate::sandbox::project_root(&directory.canonicalize()?);
+                    ensure!(
+                        !root.starts_with(build_root),
+                        "Compile this resume in the next chat request, after reviewing the imported resume"
+                    );
+                }
+
                 let build = crate::sandbox::build(&self.draft, directory, cancelled)?;
                 let result = json!({"compiled":true, "diagnostics":build.diagnostics});
 
@@ -526,8 +566,8 @@ fn external_file_definitions() -> [ToolDefinition; 2] {
                 "Use the exact absolute path. If multiple files match, ask the user which to import. ",
                 "Texo asks for permission to read a file outside the workspace. If denied, do not retry. ",
                 "Import copies only the selected file and returns project metadata. ",
-                "Texo opens and builds the copy for review. Use read_resume on that copy only if the user asks ",
-                "you to work with its text.",
+                "Texo opens and builds the copy for review. A copy imported from outside the workspace can be read ",
+                "on a later user request if the user asks you to work with its text.",
             )
             .into(),
             parameters: json!({

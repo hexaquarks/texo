@@ -136,12 +136,20 @@ fn authorize_target(
             "Use the canonical path without symlinks"
         );
 
-        access.authorize(&permission, cancelled)?;
-        access.check_outside_path(cancelled)?;
-        permission.verify()?;
+        access.authorize_checked(&permission, cancelled, &|| {
+            access.check_outside_path(cancelled)?;
+            permission.verify()?;
+            verify_pinned_target(path, operation, &original)
+        })?;
+    } else {
+        access.check_active(cancelled)?;
+        verify_pinned_target(path, operation, &original)?;
     }
 
-    access.check_active(cancelled)?;
+    Ok(descriptor)
+}
+
+fn verify_pinned_target(path: &Path, operation: FileOperation, original: &Stat) -> Result<()> {
     let current = match operation {
         FileOperation::ListDirectory => fs::fstat(open_directory(path)?)?,
         FileOperation::ReadFile => {
@@ -150,9 +158,7 @@ fn authorize_target(
         }
     };
     validate_type(&current, operation)?;
-    require_same_object(&original, &current)?;
-
-    Ok(descriptor)
+    require_same_object(original, &current)
 }
 
 fn open_source(path: &Path) -> Result<OwnedFd> {

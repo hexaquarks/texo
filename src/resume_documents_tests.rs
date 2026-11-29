@@ -419,10 +419,12 @@ mod external_import {
             ]
         );
 
-        let mut allowed = document_tools(&app)?.with_external_access(Box::new(Access {
-            allow: true,
-            seen: Arc::clone(&seen),
-        }));
+        let mut allowed = document_tools(&app)?
+            .in_directory(workspace.clone())
+            .with_external_access(Box::new(Access {
+                allow: true,
+                seen: Arc::clone(&seen),
+            }));
         let found = allowed.execute("search_resume_files", &search, &cancelled)?;
         assert_eq!(
             found["matches"],
@@ -433,6 +435,31 @@ mod external_import {
         assert_eq!(imported["saved"], true);
         assert_eq!(imported["preview_on_completion"], true);
         assert!(imported.get("tex").is_none());
+
+        let id = imported["created"]["id"].as_str().unwrap();
+        for alias in [id.to_owned(), id.to_ascii_uppercase(), id.replace('-', "")] {
+            let read = json!({"document_id": alias});
+            let error = allowed
+                .execute("read_resume", &read, &cancelled)
+                .unwrap_err();
+            assert!(error.to_string().contains("next chat request"));
+        }
+
+        let copy = json!({"name": "Copy of import", "source_document_id": id});
+        assert!(allowed.execute("create_resume", &copy, &cancelled).is_err());
+
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            // A loose resume can otherwise read assets from the entire workspace during compilation.
+            let error = allowed
+                .execute("compile_resume", &json!({}), &cancelled)
+                .unwrap_err();
+            assert!(error.to_string().contains("next chat request"));
+        }
+
+        let read = json!({"document_id": id});
+        let result = document_tools(&app)?.execute("read_resume", &read, &cancelled)?;
+        assert_eq!(result["tex"], source);
 
         let catalog = resume_project::discover(&workspace)?;
         let [project] = catalog.projects.as_slice() else {
