@@ -395,8 +395,9 @@ impl App {
     }
 
     pub(super) fn draw_assistant(&mut self, frame: &mut Frame, area: Rect) {
-        let reviewing =
-            self.session.proposal_review.is_some() && !self.session.assistant.login_open();
+        let reviewing = self.session.proposal_review.is_some()
+            && !self.session.assistant.login_open()
+            && !self.session.assistant.permissions_panel_open();
         self.session.assistant.draw(
             frame,
             area,

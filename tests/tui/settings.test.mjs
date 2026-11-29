@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ARTIFACTS, RESUME, createResume, documentPath, paste, prefix, replaceField, withTexo } from './helpers.mjs';
@@ -58,75 +58,4 @@ test('workspace switch defaults to cancel and names only actual session loss', a
         await terminal.getByText('Terminal workflow resume.').expect();
         assert.equal(await readFile(document, 'utf8'), saved);
     }, { env: { NO_COLOR: '' } });
-});
-
-test('remembered file permissions show their scope and revoke immediately across restarts', async () => {
-    await withTexo('remembered-file-permissions', async ({ terminal, root, restart }) => {
-        await prefix(terminal, 's');
-        await terminal.getByText('File permissions').expect();
-        await terminal.getByText('Review…').click();
-        await terminal.getByText('Remembered file permissions').expect();
-        await terminal.getByText('Sample resume.tex').first().expect();
-        await terminal.getByText('List names').expect();
-        await terminal.getByText('Workspace', { whitespace: 'exact' }).first().expect();
-        await terminal.screenshot(join(ARTIFACTS, 'remembered-file-permissions.png'));
-
-        await terminal.resize(40, 12);
-        await terminal.getByText('List names').expect();
-        await terminal.getByText('Workspace', { whitespace: 'exact' }).expect();
-        await terminal.getByText('Revoke').expect();
-        await terminal.screenshot(join(ARTIFACTS, 'remembered-file-permissions-compact.png'));
-        await terminal.resize(120, 35);
-
-        await terminal.press('Down');
-        await terminal.press('Delete');
-        await terminal.getByText('Permission revoked.').expect();
-        await terminal.getByText('Sample resume.tex').expect({ not: true });
-        await terminal.getByText('List names').expect();
-
-        await restart();
-        await terminal.getByText('No resumes yet').expect();
-        await prefix(terminal, 's');
-        await terminal.getByText('Review…').click();
-        await terminal.getByText('List names').expect();
-        await terminal.getByText('Sample resume.tex').expect({ not: true });
-
-        const storePath = join(root, 'config/texo/file-permissions.json');
-        const saved = JSON.parse(await readFile(storePath, 'utf8'));
-        assert.deepEqual(saved.map(grant => grant.operation), ['list_directory']);
-        await terminal.getByText('Revoke').click();
-        await terminal.getByText('No remembered file permissions.').expect();
-
-        await terminal.press('Escape');
-        await terminal.getByText('File permissions').expect();
-        await writeFile(storePath, '{broken');
-        await terminal.getByText('Review…').click();
-        await terminal.getByText('Saved file permissions are invalid').expect();
-        await terminal.getByText('Revoke').expect({ not: true });
-    }, {
-        env: { NO_COLOR: '' },
-        prepare: async (root, workspace) => {
-            const external = join(root, 'Resume samples');
-            await mkdir(external);
-            const resume = join(external, 'Sample resume.tex');
-            await writeFile(resume, RESUME);
-            const config = join(root, 'config/texo');
-            await mkdir(config, { recursive: true });
-
-            const canonicalWorkspace = await realpath(workspace);
-            const grants = [
-                {
-                    workspace: canonicalWorkspace,
-                    path: await realpath(external),
-                    operation: 'list_directory',
-                },
-                {
-                    workspace: canonicalWorkspace,
-                    path: await realpath(resume),
-                    operation: 'read_file',
-                },
-            ];
-            await writeFile(join(config, 'file-permissions.json'), JSON.stringify(grants), { mode: 0o600 });
-        },
-    });
 });

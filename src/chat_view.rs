@@ -71,6 +71,10 @@ impl Assistant {
     }
 
     pub fn click(&mut self, area: Rect, column: u16, row: u16) -> bool {
+        if self.permissions_panel_open() {
+            return false;
+        }
+
         let content = input_block().inner(self.input_area(area));
         if !content.contains(Position::new(column, row)) {
             return false;
@@ -121,6 +125,17 @@ impl Assistant {
 
         let width = (maximize_hint(maximized, prefix).width() as u16).min(button.width);
         Rect::new(button.right() - width, button.y, width, button.height)
+    }
+
+    pub(super) fn permissions_panel_area(chat_area: Rect) -> Rect {
+        let inner = chat_area.inner(Margin::new(theme::PANEL_PADDING, CHAT_VERTICAL_PADDING));
+        let header_rows = (HEADER_HEIGHT + HEADER_GAP).min(inner.height);
+        Rect::new(
+            inner.x,
+            inner.y.saturating_add(header_rows),
+            inner.width,
+            inner.height.saturating_sub(header_rows),
+        )
     }
 
     pub fn draw(
@@ -183,6 +198,11 @@ impl Assistant {
                 Self::maximize_button(area, maximized, prefix),
             );
         }
+        if let Some(panel) = &self.permissions_panel {
+            panel.draw(frame, Self::permissions_panel_area(area));
+            return;
+        }
+
         let choices = if focused {
             self.command_matches()
         } else {

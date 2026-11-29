@@ -3,24 +3,52 @@ use std::{ops::Range, path::Path};
 use ratatui::{
     Frame,
     crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
-    layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
+    layout::{Alignment, Constraint, Layout, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
+    widgets::{List, ListItem, Paragraph, Wrap},
 };
 use texo::{
     file_permissions::{FileOperation, FilePermission, FilePermissions},
     theme,
 };
 
-use super::SettingsDialog;
+use super::Assistant;
 
 const MAX_LIST_ROWS: u16 = 5;
-const EMPTY_DIALOG_HEIGHT: u16 = 7;
-const DETAILS_DIALOG_HEIGHT: u16 = 12;
 const REVOKE_BUTTON_WIDTH: u16 = 13;
 const ROOMY_PANEL_ROWS: u16 = 12;
 
-pub(super) struct PermissionsDialog {
+impl Assistant {
+    pub fn open_permissions_panel(&mut self, settings_path: &Path) {
+        self.clear_transcript_selection();
+        self.clear_input();
+        self.permissions_panel = Some(ChatPermissions::new(settings_path));
+    }
+
+    pub fn permissions_panel_open(&self) -> bool {
+        self.permissions_panel.is_some()
+    }
+
+    pub fn handle_permissions_panel(&mut self, event: &Event, chat_area: Rect) -> bool {
+        let Some(panel) = &mut self.permissions_panel else {
+            return false;
+        };
+
+        let area = Self::permissions_panel_area(chat_area);
+        match event {
+            Event::Mouse(mouse) if area.contains(Position::new(mouse.column, mouse.row)) => {}
+            Event::Key(_) | Event::Paste(_) => {}
+            _ => return false,
+        }
+
+        if panel.handle(event, area) {
+            self.permissions_panel = None;
+        }
+        true
+    }
+}
+
+pub(super) struct ChatPermissions {
     store: FilePermissions,
     grants: Vec<FilePermission>,
     selected: usize,
@@ -29,9 +57,9 @@ pub(super) struct PermissionsDialog {
     error: String,
 }
 
-impl PermissionsDialog {
-    pub(super) fn new(settings_path: &Path) -> Self {
-        let mut dialog = Self {
+impl ChatPermissions {
+    fn new(settings_path: &Path) -> Self {
+        let mut panel = Self {
             store: FilePermissions::new(settings_path),
             grants: Vec::new(),
             selected: 0,
@@ -39,8 +67,8 @@ impl PermissionsDialog {
             notice: String::new(),
             error: String::new(),
         };
-        dialog.refresh();
-        dialog
+        panel.refresh();
+        panel
     }
 
     fn refresh(&mut self) {
@@ -79,9 +107,9 @@ impl PermissionsDialog {
         }
     }
 
-    // Return true when Esc should take the user back to Settings.
-    pub(super) fn handle(&mut self, event: Event, screen: Rect) -> bool {
-        let layout = PermissionLayout::new(screen, self.grants.len());
+    // Return true when Esc should restore the chat transcript and composer.
+    fn handle(&mut self, event: &Event, area: Rect) -> bool {
+        let layout = PermissionLayout::new(area, self.grants.len());
         match event {
             Event::Key(key) => match key.code {
                 KeyCode::Esc => return true,
@@ -139,13 +167,21 @@ impl PermissionsDialog {
             (target_label, grant.path()),
             ("Workspace", grant.workspace()),
         ] {
-            lines.push(Line::styled(label, theme::muted()));
-            let path = format!("{path:?}");
-            lines.extend(
-                textwrap::wrap(&path, &options)
-                    .into_iter()
-                    .map(|line| Line::raw(line.into_owned())),
-            );
+            let scope = format!("{label} {path:?}");
+            let wrapped = textwrap::wrap(&scope, &options);
+
+            for (index, line) in wrapped.into_iter().enumerate() {
+                if index == 0
+                    && let Some(value) = line.strip_prefix(label)
+                {
+                    lines.push(Line::from(vec![
+                        Span::styled(label, theme::muted()),
+                        Span::raw(value.to_owned()),
+                    ]));
+                } else {
+                    lines.push(Line::raw(line.into_owned()));
+                }
+            }
         }
         lines
     }
@@ -161,16 +197,11 @@ impl PermissionsDialog {
         };
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) {
-        let layout = PermissionLayout::new(frame.area(), self.grants.len());
-        frame.render_widget(Clear, layout.area);
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+        let layout = PermissionLayout::new(area, self.grants.len());
         frame.render_widget(
-            Block::default()
-                .title(" Remembered file permissions ")
-                .borders(Borders::ALL)
-                .border_style(theme::dialog_title())
-                .style(theme::dialog()),
-            layout.area,
+            Paragraph::new("Remembered file permissions").style(theme::pane_title(true)),
+            layout.heading,
         );
 
         let details_scroll = if self.grants.is_empty() {
@@ -192,7 +223,7 @@ impl PermissionsDialog {
         };
         frame.render_widget(
             Paragraph::new(message.as_str())
-                .style(theme::dialog().fg(color))
+                .style(theme::text().fg(color))
                 .wrap(Wrap { trim: true }),
             layout.status,
         );
@@ -211,9 +242,9 @@ impl PermissionsDialog {
                 .file_name()
                 .unwrap_or_else(|| grant.path().as_os_str());
             let style = if index == self.selected {
-                theme::dialog().fg(theme::BACKGROUND).bg(theme::ACCENT)
+                theme::text().fg(theme::BACKGROUND).bg(theme::ACCENT)
             } else {
-                theme::dialog()
+                theme::text()
             };
 
             let text = format!("{operation:<11} {name:?}");
@@ -233,15 +264,16 @@ impl PermissionsDialog {
 
     fn draw_footer(&self, frame: &mut Frame, layout: &PermissionLayout, details_scroll: bool) {
         let mut hints = vec![("Esc", "Back")];
-        if self.grants.len() > 1 {
-            hints.push(("↑↓", "Select"));
-        }
-        if details_scroll {
-            hints.push(("PgUp/PgDn", "Scroll"));
-        }
-        while hints.len() > 1 && theme::shortcuts(&hints).width() > usize::from(layout.hints.width)
-        {
-            hints.pop();
+        let optional_hints = [
+            details_scroll.then_some(("PgUp/Dn", "Scroll")),
+            (self.grants.len() > 1).then_some(("↑↓", "Select")),
+        ];
+        let hints_width = usize::from(layout.hints.width);
+        for hint in optional_hints.into_iter().flatten() {
+            hints.push(hint);
+            if theme::shortcuts(&hints).width() > hints_width {
+                hints.pop();
+            }
         }
 
         frame.render_widget(Paragraph::new(theme::shortcuts(&hints)), layout.hints);
@@ -250,7 +282,7 @@ impl PermissionsDialog {
             frame.render_widget(
                 Paragraph::new(label)
                     .alignment(Alignment::Center)
-                    .style(theme::dialog().bg(theme::SELECTION)),
+                    .style(theme::text().bg(theme::SELECTION)),
                 layout.revoke,
             );
         }
@@ -258,7 +290,7 @@ impl PermissionsDialog {
 }
 
 struct PermissionLayout {
-    area: Rect,
+    heading: Rect,
     list: Rect,
     details: Rect,
     status: Rect,
@@ -267,43 +299,29 @@ struct PermissionLayout {
 }
 
 impl PermissionLayout {
-    fn new(screen: Rect, grants: usize) -> Self {
-        let list_rows = grants.min(usize::from(MAX_LIST_ROWS)) as u16;
-        let desired_height = if grants == 0 {
-            EMPTY_DIALOG_HEIGHT
-        } else {
-            DETAILS_DIALOG_HEIGHT + list_rows
-        };
-
-        let bounds = SettingsDialog::area(screen);
-        let height = bounds.height.min(desired_height);
-        let area = Rect::new(
-            bounds.x,
-            bounds.y + (bounds.height - height) / 2,
-            bounds.width,
-            height,
-        );
-        let inner = area.inner(Margin::new(2, 1));
-        let list_rows = list_rows.min(inner.height / 3);
-        let roomy = inner.height >= ROOMY_PANEL_ROWS;
+    fn new(area: Rect, grants: usize) -> Self {
+        let list_capacity = MAX_LIST_ROWS.min(area.height / 3);
+        let list_rows = grants.min(usize::from(list_capacity)) as u16;
+        let roomy = area.height >= ROOMY_PANEL_ROWS;
         let gap = u16::from(list_rows > 0 && roomy);
         let status_rows = if roomy { 2 } else { 1 };
-        let [_, list, _, details, status, footer] = Layout::vertical([
-            Constraint::Length(gap),
+
+        let [heading, list, _, details, status, footer] = Layout::vertical([
+            Constraint::Length(1),
             Constraint::Length(list_rows),
             Constraint::Length(gap),
             Constraint::Fill(1),
             Constraint::Length(status_rows),
             Constraint::Length(1),
         ])
-        .areas(inner);
+        .areas(area);
 
         let button_width = if grants == 0 { 0 } else { REVOKE_BUTTON_WIDTH };
         let [hints, revoke] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(button_width)])
                 .areas(footer);
         Self {
-            area,
+            heading,
             list,
             details,
             status,

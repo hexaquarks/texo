@@ -724,13 +724,11 @@ fn settings_vim_navigation_follows_rows_and_preserves_folder_typing() -> anyhow:
     for (key, focus) in [
         ('j', SettingsControl::Wrap),
         ('j', SettingsControl::ChangeFolder),
-        ('j', SettingsControl::FilePermissions),
         ('j', SettingsControl::OpenConfig),
         ('l', SettingsControl::ReloadConfig),
         ('j', SettingsControl::Apply),
         ('h', SettingsControl::Cancel),
         ('k', SettingsControl::OpenConfig),
-        ('k', SettingsControl::FilePermissions),
         ('k', SettingsControl::ChangeFolder),
         ('k', SettingsControl::Wrap),
         ('k', SettingsControl::Mode),
