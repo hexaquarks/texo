@@ -12,7 +12,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Padding, Paragraph},
 };
-use ratatui_textarea::{CursorMove, TextArea, WrapMode};
+use ratatui_textarea::{CursorMove, DataCursor, TextArea, WrapMode};
 
 use crate::{
     clipboard::{ClipboardAccess, SystemClipboard},
@@ -25,6 +25,10 @@ use syntect::{
 };
 use texo::theme;
 
+#[path = "editor_edits.rs"]
+mod edits;
+#[path = "editor_format.rs"]
+mod format;
 #[path = "vim_repeat.rs"]
 mod repeat;
 #[path = "editor_search.rs"]
@@ -32,6 +36,7 @@ mod search;
 #[path = "editor_vim.rs"]
 mod vim;
 
+use edits::GroupedEdits;
 use repeat::{EditInput, Repeat};
 use search::Search;
 use vim::{Vim, VimInput};
@@ -46,6 +51,58 @@ enum ClipboardAction {
     Copy,
     Cut,
     Paste,
+}
+
+#[derive(Clone, Copy)]
+enum Indentation {
+    Increase,
+    Decrease,
+}
+
+impl Indentation {
+    fn shift(self, line: &str, unit: &str) -> (String, usize) {
+        match self {
+            Self::Increase => (format!("{unit}{line}"), unit.len()),
+            Self::Decrease => {
+                let prefix = leading_indentation(line);
+                let first_level = &prefix[..prefix.len().min(usize::from(TAB_WIDTH))];
+                let remove = first_level
+                    .find('\t')
+                    .map_or(first_level.len(), |column| column + 1);
+                (line[remove..].to_owned(), remove)
+            }
+        }
+    }
+}
+
+fn leading_indentation(line: &str) -> &str {
+    let content = line.trim_start_matches([' ', '\t']);
+    &line[..line.len() - content.len()]
+}
+
+fn column_before_line_ending(line: &str, column: usize) -> usize {
+    line.strip_suffix('\r')
+        .map_or(column, |content| column.min(content.chars().count()))
+}
+
+fn move_to(text: &mut TextArea<'static>, position: DataCursor) {
+    text.move_cursor(CursorMove::Jump(
+        u16::try_from(position.0).unwrap_or(u16::MAX),
+        u16::try_from(position.1).unwrap_or(u16::MAX),
+    ));
+}
+
+fn new_text_area(lines: Vec<String>) -> TextArea<'static> {
+    let mut text = TextArea::new(lines);
+    text.set_tab_length(TAB_WIDTH);
+    text.set_wrap_mode(WrapMode::WordOrGlyph);
+    text.set_style(Style::default().fg(theme::TEXT).bg(theme::EDITOR));
+    text.set_line_number_style(theme::muted().bg(theme::EDITOR));
+    text.set_cursor_line_style(Style::default());
+    text.set_cursor_style(Style::default());
+    text.set_selection_style(Style::default().bg(theme::SELECTION));
+    text.set_search_style(Style::default().bg(theme::KEYCAP));
+    text
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,6 +123,7 @@ pub struct Editor {
     notice: String,
     vim: Option<Vim>,
     repeat: Repeat,
+    grouped_edits: GroupedEdits,
     viewport_height: u16,
 }
 
@@ -92,15 +150,7 @@ impl Editor {
     fn from_source(path: PathBuf, saved_source: Option<String>) -> Result<Self> {
         let source = saved_source.as_deref().unwrap_or(STARTER_DOCUMENT);
         // Keep the final empty line so opening and saving preserves a trailing newline.
-        let mut text = TextArea::new(source.split('\n').map(String::from).collect());
-        text.set_tab_length(TAB_WIDTH);
-        text.set_wrap_mode(WrapMode::WordOrGlyph);
-        text.set_style(Style::default().fg(theme::TEXT).bg(theme::EDITOR));
-        text.set_line_number_style(theme::muted().bg(theme::EDITOR));
-        text.set_cursor_line_style(Style::default());
-        text.set_cursor_style(Style::default());
-        text.set_selection_style(Style::default().bg(theme::SELECTION));
-        text.set_search_style(Style::default().bg(theme::KEYCAP));
+        let text = new_text_area(source.split('\n').map(String::from).collect());
 
         Ok(Self {
             path,
@@ -113,6 +163,7 @@ impl Editor {
             notice: String::new(),
             vim: None,
             repeat: Repeat::default(),
+            grouped_edits: GroupedEdits::default(),
             viewport_height: 0,
         })
     }
@@ -198,7 +249,15 @@ impl Editor {
         self.repeat.record(input, changed, finished);
     }
 
-    fn handle_key_inner(&mut self, mut key: KeyEvent) {
+    fn handle_key_inner(&mut self, key: KeyEvent) {
+        let before = self.grouped_edits.has_redo().then(|| self.source());
+        let moved_in_history = self.route_key(key);
+        if !moved_in_history && before.is_some_and(|before| before != self.source()) {
+            self.grouped_edits.discard_redo();
+        }
+    }
+
+    fn route_key(&mut self, mut key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && let KeyCode::Char(character) = key.code
         {
@@ -207,7 +266,7 @@ impl Editor {
 
         if self.search.open {
             self.handle_search_key(key);
-            return;
+            return false;
         }
 
         self.notice.clear();
@@ -217,14 +276,14 @@ impl Editor {
         if search_shortcut {
             self.cancel_pending_commands();
             self.search.start(&mut self.text);
-            return;
+            return false;
         }
         if key.modifiers == (KeyModifiers::ALT | KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Left | KeyCode::Right)
         {
             self.cancel_pending_commands();
             self.scroll_horizontal(key.code == KeyCode::Left);
-            return;
+            return false;
         }
 
         let insert_clipboard_shortcut = key.code == KeyCode::Insert
@@ -247,24 +306,24 @@ impl Editor {
                 vim.leave_visual();
             }
             self.handle_editor_command(key);
-            return;
+            return false;
         }
 
         if let Some(vim) = &mut self.vim {
             match vim.handle_key(key, &mut self.text) {
-                VimInput::Consumed => return,
+                VimInput::Consumed => return false,
                 VimInput::Center => {
                     self.center_cursor();
-                    return;
+                    return false;
                 }
                 VimInput::Clipboard(action) => {
                     self.clipboard_action(action);
-                    return;
+                    return false;
                 }
                 VimInput::Search(backwards) => {
                     self.cancel_pending_commands();
                     self.search.start_vim(&mut self.text, backwards);
-                    return;
+                    return false;
                 }
                 VimInput::SearchNext { reverse, count } => {
                     let from = self.text.cursor();
@@ -272,17 +331,27 @@ impl Editor {
                     if let Some(vim) = &mut self.vim {
                         vim.record_jump(from, self.text.cursor());
                     }
-                    return;
+                    return false;
+                }
+                VimInput::History { redo, count } => {
+                    vim.move_history(&mut self.text, count, |text| {
+                        if redo {
+                            self.grouped_edits.redo(text)
+                        } else {
+                            self.grouped_edits.undo(text)
+                        }
+                    });
+                    return true;
                 }
                 VimInput::Insert => {}
             }
         }
 
         if self.handle_editor_command(key) {
-            return;
+            return false;
         }
 
-        self.handle_standard_key(key);
+        self.handle_standard_key(key)
     }
 
     pub fn refocus_search(&mut self) {
@@ -308,7 +377,7 @@ impl Editor {
 
     fn handle_editor_command(&mut self, key: KeyEvent) -> bool {
         if key.code == KeyCode::Insert && key.modifiers == KeyModifiers::ALT {
-            self.text.paste();
+            self.paste_yank();
             return true;
         }
 
@@ -359,24 +428,29 @@ impl Editor {
         false
     }
 
-    fn handle_standard_key(&mut self, mut key: KeyEvent) {
+    fn handle_standard_key(&mut self, mut key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('a') => {
                     self.text.select_all();
-                    return;
+                    return false;
                 }
-                KeyCode::Char('z') if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                    self.text.redo();
-                    return;
+                KeyCode::Char('z' | 'y') => {
+                    if key.code == KeyCode::Char('y') || key.modifiers.contains(KeyModifiers::SHIFT)
+                    {
+                        self.grouped_edits.redo(&mut self.text);
+                    } else {
+                        self.grouped_edits.undo(&mut self.text);
+                    }
+                    return true;
                 }
-                KeyCode::Char('z') => {
-                    self.text.undo();
-                    return;
+                KeyCode::Char('u') if !key.modifiers.contains(KeyModifiers::ALT) => {
+                    self.grouped_edits.undo(&mut self.text);
+                    return true;
                 }
-                KeyCode::Char('y') => {
-                    self.text.redo();
-                    return;
+                KeyCode::Char('r') if !key.modifiers.contains(KeyModifiers::ALT) => {
+                    self.grouped_edits.redo(&mut self.text);
+                    return true;
                 }
                 KeyCode::Home | KeyCode::End => {
                     // The component uses Ctrl+Alt+Up/Down for document boundaries.
@@ -397,11 +471,119 @@ impl Editor {
             key.modifiers.insert(KeyModifiers::CONTROL);
         }
 
-        if key.code == KeyCode::Esc {
-            self.text.cancel_selection();
-        } else {
-            self.text.input(key);
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => self.text.cancel_selection(),
+            (KeyCode::Enter, KeyModifiers::NONE) => self.insert_indented_newline(),
+            (KeyCode::BackTab, KeyModifiers::NONE | KeyModifiers::SHIFT)
+            | (KeyCode::Tab, KeyModifiers::SHIFT) => self.shift_indentation(Indentation::Decrease),
+            (KeyCode::Tab, KeyModifiers::NONE) if self.has_selected_text() => {
+                self.shift_indentation(Indentation::Increase);
+            }
+            _ => {
+                if self.text.input(key) {
+                    self.grouped_edits.discard_redo();
+                }
+            }
         }
+        false
+    }
+
+    fn has_selected_text(&self) -> bool {
+        self.text
+            .selection_range()
+            .is_some_and(|(start, end)| start != end)
+    }
+
+    fn insert_indented_newline(&mut self) {
+        let selection = self
+            .text
+            .selection_range()
+            .filter(|(start, end)| start != end);
+        let start = selection.map_or(self.text.cursor(), |(start, _)| start.into());
+        let lines = self.text.lines();
+        let line = &lines[start.0];
+        let start_column = column_before_line_ending(line, start.1);
+        let leading = leading_indentation(line);
+        let indentation = &leading[..leading.len().min(start_column)];
+
+        let after_crlf =
+            start.0 == lines.len() - 1 && start.0 > 0 && lines[start.0 - 1].ends_with('\r');
+        let use_crlf = line.ends_with('\r') || after_crlf;
+        if selection.is_none() && !use_crlf {
+            self.text.insert_str(format!("\n{indentation}"));
+            self.grouped_edits.discard_redo();
+            return;
+        }
+
+        // Split before any stored carriage returns. The new break gets the starting
+        // line's ending, and the suffix keeps the ending of its original line.
+        let end = selection.map_or(start, |(_, end)| end.into());
+        let following = &lines[end.0];
+        let end_column = column_before_line_ending(following, end.1);
+        let mut before_break: String = line.chars().take(start_column).collect();
+        if use_crlf {
+            before_break.push('\r');
+        }
+        let after_break: String = indentation
+            .chars()
+            .chain(following.chars().skip(end_column))
+            .collect();
+
+        let mut updated = lines.to_vec();
+        updated.splice(start.0..=end.0, [before_break, after_break]);
+        let mut next = new_text_area(updated);
+        move_to(&mut next, DataCursor(start.0 + 1, indentation.len()));
+        self.grouped_edits.replace(&mut self.text, next);
+    }
+
+    fn shift_indentation(&mut self, direction: Indentation) {
+        let caret = self.text.cursor();
+        let selection = self
+            .text
+            .selection_range()
+            .filter(|(start, end)| start != end);
+        let position = (caret.0, caret.1);
+        let ((first, _), (end_row, end_column)) = selection.unwrap_or((position, position));
+
+        // A selection ending at column zero does not include text on that row.
+        let last = if end_column == 0 && end_row > first {
+            end_row - 1
+        } else {
+            end_row
+        };
+        let mut lines = self.text.lines().to_vec();
+        let mut offsets = Vec::new();
+        for line in &mut lines[first..=last] {
+            let (shifted, offset) = direction.shift(line, self.text.indent());
+            *line = shifted;
+            offsets.push(offset);
+        }
+
+        if offsets.iter().all(|offset| *offset == 0) {
+            return;
+        }
+
+        let shift_position = |position: DataCursor| {
+            let Some(&offset) = offsets.get(position.0 - first) else {
+                return position;
+            };
+            let column = match direction {
+                Indentation::Increase => position.1 + offset,
+                Indentation::Decrease => position.1.saturating_sub(offset),
+            };
+            DataCursor(position.0, column)
+        };
+        let anchor = selection.map(|(start, end)| {
+            let anchor = if caret == start { end } else { start };
+            shift_position(anchor.into())
+        });
+        let mut next = new_text_area(lines);
+        if let Some(anchor) = anchor {
+            move_to(&mut next, anchor);
+            next.start_selection();
+        }
+        move_to(&mut next, shift_position(caret));
+        self.grouped_edits.replace(&mut self.text, next);
     }
 
     pub fn paste_text(&mut self, text: &str) {
@@ -429,7 +611,17 @@ impl Editor {
             {
                 self.cancel_pending_commands();
             }
-            self.text.insert_str(text);
+            let replaces_selection = self.has_selected_text();
+            if self.text.insert_str(text) || replaces_selection {
+                self.grouped_edits.discard_redo();
+            }
+        }
+    }
+
+    fn paste_yank(&mut self) {
+        let replaces_selection = self.has_selected_text();
+        if self.text.paste() || replaces_selection {
+            self.grouped_edits.discard_redo();
         }
     }
 
@@ -482,7 +674,7 @@ impl Editor {
                         };
                     }
                 }
-                self.text.paste();
+                self.paste_yank();
             }
         }
     }
@@ -615,6 +807,7 @@ impl Editor {
             return false;
         }
 
+        self.grouped_edits.discard_redo();
         self.cancel_pending_commands();
         self.repeat = Repeat::default();
         self.end_drag();
@@ -624,6 +817,31 @@ impl Editor {
         self.text.select_all();
         self.text.insert_str(source);
         true
+    }
+
+    pub fn format_latex(&mut self) -> Result<bool> {
+        let source = self.source();
+        let formatted = format::format(&source, &self.path, TAB_WIDTH)?;
+        if formatted == source {
+            return Ok(false);
+        }
+
+        let caret = self.text.cursor();
+        self.cancel_pending_commands();
+        self.repeat = Repeat::default();
+        self.end_drag();
+        if let Some(vim) = &mut self.vim {
+            let was_insert = vim.mode == vim::Mode::Insert;
+            vim.reset_document_state();
+            if was_insert {
+                vim.mode = vim::Mode::Insert;
+            }
+        }
+
+        let mut next = new_text_area(formatted.split('\n').map(String::from).collect());
+        move_to(&mut next, caret);
+        self.grouped_edits.replace(&mut self.text, next);
+        Ok(true)
     }
 
     pub fn disk_state(&self) -> Result<DiskState> {
@@ -918,6 +1136,154 @@ fn syntax_color(color: Color) -> syntect::highlighting::Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latex_indentation_preserves_a_reversed_unicode_selection_and_excludes_its_final_boundary()
+    -> Result<()> {
+        let mut editor =
+            Editor::from_source("unused.tex".into(), Some("  李one\n\t two\nlast".into()))?;
+        editor.text.move_cursor(CursorMove::Jump(2, 0));
+        editor.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        editor.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        editor.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        editor.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        editor.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+
+        editor.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(editor.source(), "      李one\n    \t two\nlast");
+        assert_eq!(editor.text.cursor(), (0, 7));
+        assert_eq!(editor.text.selection_range(), Some(((0, 7), (2, 0))));
+
+        editor.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(editor.source(), "  李one\n\t two\nlast");
+        assert_eq!(editor.text.cursor(), (0, 3));
+        assert_eq!(editor.text.selection_range(), Some(((0, 3), (2, 0))));
+        Ok(())
+    }
+
+    #[test]
+    fn latex_indentation_removes_one_level_from_mixed_whitespace() -> Result<()> {
+        let mut editor = Editor::from_source("unused.tex".into(), Some(" \t  李".into()))?;
+        editor.text.move_cursor(CursorMove::End);
+
+        editor.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT));
+        assert_eq!(editor.source(), "  李");
+        assert_eq!(editor.text.cursor(), (0, 3));
+        editor.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(editor.source(), " \t  李");
+        Ok(())
+    }
+
+    #[test]
+    fn latex_indentation_preserves_crlf_across_selected_lines() -> Result<()> {
+        let source = "one\r\n  two\r\nend\r\n";
+        let mut editor = Editor::from_source("unused.tex".into(), Some(source.into()))?;
+        editor.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+        editor.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+
+        editor.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(editor.source(), "    one\r\n      two\r\nend\r\n");
+
+        editor.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(editor.source(), source);
+        Ok(())
+    }
+
+    #[test]
+    fn latex_indentation_enter_after_end_preserves_both_crlf_breaks() -> Result<()> {
+        let source = "  one\r\nnext\r\n";
+        let mut editor = Editor::from_source("unused.tex".into(), Some(source.into()))?;
+        editor.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(editor.source(), "  one\r\n  \r\nnext\r\n");
+        assert_eq!(editor.text.cursor(), (1, 2));
+        editor.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(editor.source(), source);
+        Ok(())
+    }
+
+    #[test]
+    fn latex_indentation_enter_keeps_crlf_when_the_selection_reaches_line_end() -> Result<()> {
+        let source = "  one\r\nnext\r\n";
+        let mut editor = Editor::from_source("unused.tex".into(), Some(source.into()))?;
+        editor.text.move_cursor(CursorMove::Jump(0, 3));
+        editor.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
+        editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(editor.source(), "  o\r\n  \r\nnext\r\n");
+        assert_eq!(editor.text.cursor(), (1, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn latex_indentation_enter_replaces_selected_text_and_copies_the_leading_whitespace()
+    -> Result<()> {
+        let mut editor = Editor::from_source("unused.tex".into(), Some(" \t李selected字".into()))?;
+        editor.text.move_cursor(CursorMove::Jump(0, 3));
+        editor.text.start_selection();
+        editor.text.move_cursor(CursorMove::Jump(0, 11));
+
+        editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(editor.source(), " \t李\n \t字");
+        assert_eq!(editor.text.cursor(), (1, 2));
+        editor.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(editor.source(), " \t李selected字");
+        Ok(())
+    }
+
+    #[test]
+    fn latex_indentation_works_in_vim_insert_and_keeps_normal_and_visual_mappings() -> Result<()> {
+        let mut editor = Editor::from_source("unused.tex".into(), Some("李one".into()))?;
+        editor.apply_preferences(EditorPreferences {
+            mode: EditingMode::Vim,
+            ..EditorPreferences::default()
+        });
+        let key = |editor: &mut Editor, code| {
+            editor.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        };
+
+        key(&mut editor, KeyCode::Tab);
+        key(&mut editor, KeyCode::Char('v'));
+        key(&mut editor, KeyCode::Tab);
+        assert_eq!(editor.source(), "李one");
+        key(&mut editor, KeyCode::Esc);
+
+        key(&mut editor, KeyCode::Char('i'));
+        key(&mut editor, KeyCode::Tab);
+        key(&mut editor, KeyCode::End);
+        key(&mut editor, KeyCode::Enter);
+        key(&mut editor, KeyCode::Char('字'));
+        assert_eq!(editor.source(), "    李one\n    字");
+        key(&mut editor, KeyCode::Esc);
+        key(&mut editor, KeyCode::Char('u'));
+        assert_eq!(editor.source(), "    李one\n    ");
+        key(&mut editor, KeyCode::Char('u'));
+        assert_eq!(editor.source(), "    李one");
+        key(&mut editor, KeyCode::Char('u'));
+        assert_eq!(editor.source(), "李one");
+        Ok(())
+    }
+
+    #[test]
+    fn plain_tab_inserts_spaces_at_the_caret_in_standard_and_vim_insert() -> Result<()> {
+        for mode in [EditingMode::Standard, EditingMode::Vim] {
+            let mut editor = Editor::from_source("unused.tex".into(), Some("李one".into()))?;
+            editor.apply_preferences(EditorPreferences {
+                mode,
+                ..EditorPreferences::default()
+            });
+            if mode == EditingMode::Vim {
+                editor.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+            }
+
+            editor.text.move_cursor(CursorMove::Jump(0, 1));
+            editor.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            assert_eq!(editor.source(), "李  one");
+            assert_eq!(editor.text.cursor(), (0, 3));
+        }
+        Ok(())
+    }
 
     #[test]
     fn replacing_source_preserves_native_undo_history() -> Result<()> {

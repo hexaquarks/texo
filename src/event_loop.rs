@@ -100,7 +100,8 @@ impl App {
 
             // Kitty placeholders participate in ordinary cell diffs. Only inline images
             // need a screen clear to remove pixels formerly covered by another placement.
-            repaint = self.overlays_require_clear(overlay_was_open)
+            repaint = std::mem::take(&mut self.repaint_terminal)
+                || self.overlays_require_clear(overlay_was_open)
                 || (self.active_preview().uses_inline_graphics()
                     && (previous_history
                         != self

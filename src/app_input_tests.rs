@@ -4,6 +4,355 @@ use crate::assistant::Assistant;
 use ratatui::{Terminal, backend::TestBackend, crossterm::event::MouseEvent};
 use ratatui_textarea::CursorMove;
 
+fn latex_format_shortcut(app: &mut App, area: Rect) {
+    for (code, modifiers) in [
+        (KeyCode::Char('x'), KeyModifiers::CONTROL),
+        (KeyCode::Char('f'), KeyModifiers::NONE),
+    ] {
+        app.handle_event(Event::Key(KeyEvent::new(code, modifiers)), area);
+    }
+}
+
+#[test]
+fn latex_format_shortcut_is_discoverable_and_edits_only_the_focused_working_copy()
+-> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\n\\item 李\n\\end{itemize}\n";
+    let formatted = "\\begin{itemize}\n    \\item 李\n\\end{itemize}\n";
+    let original = std::fs::read(&app.session.editor.path)?;
+    app.session.editor.replace_source(source);
+    app.session.assistant.input.insert_str("Unsent draft");
+
+    app.focus = Focus::Assistant;
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.assistant.input.lines(), &["Unsent draft"]);
+
+    app.focus = Focus::Editor;
+    app.handle_prefix_action(KeyCode::Char('?'), area);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(screen.contains("Format LaTeX"));
+    let escape = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.handle_event(escape, area);
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), formatted);
+    assert_eq!(std::fs::read(&app.session.editor.path)?, original);
+    assert!(app.session.editor.is_modified());
+    assert!(app.session.job.is_none());
+
+    app.session.editor.text.move_cursor(CursorMove::Jump(1, 10));
+    let caret = app.session.editor.text.cursor();
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+
+    let control = |character| {
+        Event::Key(KeyEvent::new(
+            KeyCode::Char(character),
+            KeyModifiers::CONTROL,
+        ))
+    };
+    app.handle_event(control('z'), area);
+    assert_eq!(app.session.editor.source(), source);
+    app.handle_event(control('y'), area);
+    assert_eq!(app.session.editor.source(), formatted);
+    assert_eq!(std::fs::read(&app.session.editor.path)?, original);
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_preserves_literal_bytes_and_caret_on_failure() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = concat!(
+        "\\begin{verbatim}\n",
+        "\tactual tab and trailing spaces  \n",
+        "\n\n",
+        "  李 literal\n",
+        "\\end{verbatim}\n",
+        "\\begin{itemize}\n\\item unformatted\n\\end{itemize}\n",
+    );
+    app.session.editor.replace_source(source);
+    app.session.editor.text.move_cursor(CursorMove::Jump(2, 0));
+    let caret = app.session.editor.text.cursor();
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+    assert!(
+        app.session.status.contains("literal"),
+        "{}",
+        app.session.status
+    );
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_preserves_macros_comments_and_long_lines() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let sentence = "A long entry with words and unicode 李. ".repeat(6) + "End.";
+    let source = format!(
+        concat!(
+            "\\newcommand{{\\entry}}[1]{{% retain {{ and \\endgroup in this comment\n",
+            "#1%\\}}\n",
+            "}}\n",
+            "\\begin{{itemize}}\n",
+            "\\item \\entry{{{}}}\n",
+            "\\end{{itemize}}\n",
+            "\\verb|a  b % {{|\n",
+        ),
+        sentence,
+    );
+    let expected = source
+        .replace("\n#1", "\n    #1")
+        .replace("\n\\item", "\n    \\item");
+    app.session.editor.replace_source(&source);
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), expected);
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_rejects_inline_literal_and_ignored_whitespace_changes()
+-> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let protected_lines = [
+        "\\verb|tab\there|\n",
+        "text \\\\% tex-fmt: skip  \n",
+        "\t\\verb|x % y| % tex-fmt: skip\n",
+        "% tex-fmt: off\n\tignored  \n\n\n% tex-fmt: on\n",
+    ];
+
+    for line in protected_lines {
+        let source = format!("{line}\\begin{{itemize}}\n\\item unformatted\n\\end{{itemize}}\n");
+        app.session.editor.replace_source(&source);
+        latex_format_shortcut(&mut app, area);
+        assert_eq!(app.session.editor.source(), source);
+        assert!(
+            app.session.status.contains("literal"),
+            "{}",
+            app.session.status
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_allows_whitespace_normalization_in_ordinary_comments() -> anyhow::Result<()>
+{
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "%\tDOCUMENT DEFINITION\n\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+    let expected = "%    DOCUMENT DEFINITION\n\\begin{itemize}\n    \\item Text\n\\end{itemize}\n";
+    app.session.editor.replace_source(source);
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), expected);
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_recovers_from_formatter_indentation_overflow() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    // At four spaces per level, 40 environments exceed the formatter's i8 width.
+    let source = format!(
+        "{}Nested entry\n{}",
+        "\\begin{quote}\n".repeat(40),
+        "\\end{quote}\n".repeat(40),
+    );
+    app.session.editor.replace_source(&source);
+    app.session.editor.text.move_cursor(CursorMove::Jump(1, 0));
+    let caret = app.session.editor.text.cursor();
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+    assert!(
+        app.session.status.contains("could not"),
+        "{}",
+        app.session.status
+    );
+
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Char('%'), KeyModifiers::NONE)),
+        area,
+    );
+    assert_eq!(app.session.editor.text.lines()[1], "%\\begin{quote}");
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_preserves_crlf_and_refuses_mixed_endings() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\r\n\\item Text\r\n\\end{itemize}\r\n";
+    let formatted = "\\begin{itemize}\r\n    \\item Text\r\n\\end{itemize}\r\n";
+    let path = app.session.editor.path.clone();
+    std::fs::write(&path, source)?;
+    app.session.editor = Editor::open(path.clone())?;
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), formatted);
+
+    let mixed = source.replacen("\r\n", "\n", 1);
+    std::fs::write(&path, &mixed)?;
+    app.session.editor = Editor::open(path)?;
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), mixed);
+    assert!(app.session.status.contains("mixed line endings"));
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_protects_a_literal_environment_after_inline_verb() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\verb|x % y| \\begin{alltt}\n    exact leading spaces\n\\end{alltt}\n";
+    app.session.editor.replace_source(source);
+
+    latex_format_shortcut(&mut app, area);
+    assert_eq!(app.session.editor.source(), source);
+    assert!(
+        app.session.status.contains("literal"),
+        "{}",
+        app.session.status
+    );
+    Ok(())
+}
+
+#[test]
+fn latex_format_redo_is_cleared_by_same_text_and_empty_bracketed_paste() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "A\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+
+    for replacement in ["A", ""] {
+        let (_directory, mut app) = application()?;
+        app.session.editor.replace_source(source);
+        latex_format_shortcut(&mut app, area);
+        assert_ne!(app.session.editor.source(), source);
+        let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        app.handle_event(key(KeyCode::Char('z'), KeyModifiers::CONTROL), area);
+        app.session.editor.text.move_cursor(CursorMove::Top);
+        app.handle_event(key(KeyCode::Right, KeyModifiers::SHIFT), area);
+        app.handle_event(Event::Paste(replacement.into()), area);
+        let replaced = format!("{replacement}{}", &source[1..]);
+        assert_eq!(app.session.editor.source(), replaced);
+
+        app.handle_event(key(KeyCode::Char('y'), KeyModifiers::CONTROL), area);
+        assert_eq!(app.session.editor.source(), replaced);
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_format_redo_is_cleared_by_a_same_text_internal_clipboard_paste() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "A\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+    let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+    app.session.editor.replace_source(source);
+    latex_format_shortcut(&mut app, area);
+    assert_ne!(app.session.editor.source(), source);
+    app.handle_event(key(KeyCode::Char('z'), KeyModifiers::CONTROL), area);
+    app.session.editor.text.move_cursor(CursorMove::Top);
+    app.handle_event(key(KeyCode::Right, KeyModifiers::SHIFT), area);
+    app.session.editor.text.set_yank_text("A");
+
+    app.handle_event(key(KeyCode::Insert, KeyModifiers::ALT), area);
+    assert_eq!(app.session.editor.source(), source);
+    app.handle_event(key(KeyCode::Char('y'), KeyModifiers::CONTROL), area);
+    assert_eq!(app.session.editor.source(), source);
+    Ok(())
+}
+
+#[test]
+fn latex_format_undo_cannot_cross_a_boundary_with_evicted_native_edits() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+    app.session.editor.replace_source(source);
+    latex_format_shortcut(&mut app, area);
+    let formatted = app.session.editor.source();
+    assert_ne!(formatted, source);
+
+    app.session.editor.text.move_cursor(CursorMove::Top);
+    let limit = app.session.editor.text.max_histories();
+    for _ in 0..=limit {
+        let insert = Event::Key(KeyEvent::new(KeyCode::Char('%'), KeyModifiers::NONE));
+        app.handle_event(insert, area);
+    }
+    for _ in 0..=limit {
+        let undo = Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        app.handle_event(undo, area);
+    }
+
+    assert_eq!(app.session.editor.source(), format!("%{formatted}"));
+    Ok(())
+}
+
+#[test]
+fn latex_format_and_undo_are_isolated_to_the_active_resume() -> anyhow::Result<()> {
+    let (directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let first = app.session.editor.path.clone();
+    let second = directory.path().join("second.tex");
+    let source = "\\begin{itemize}\n\\item First draft\n\\end{itemize}\n";
+    app.session.editor.replace_source(source);
+    app.open_document(second.clone());
+    app.session.editor.replace_source("Second unsaved draft");
+
+    app.open_document(first.clone());
+    latex_format_shortcut(&mut app, area);
+    assert_ne!(app.session.editor.source(), source);
+    app.open_document(second);
+    assert_eq!(app.session.editor.source(), "Second unsaved draft");
+
+    app.open_document(first);
+    let undo = Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    app.handle_event(undo, area);
+    assert_eq!(app.session.editor.source(), source);
+    Ok(())
+}
+
+#[test]
+fn latex_format_shortcut_respects_proposal_review() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\n\\item working copy\n\\end{itemize}\n";
+    app.session.editor.replace_source(source);
+    app.session.proposal_review = Some(ProposalReview::new(&ProposedEdit {
+        source_before: source.into(),
+        source_after: "Proposal".into(),
+    }));
+
+    latex_format_shortcut(&mut app, area);
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
+        area,
+    );
+    assert_eq!(app.session.editor.source(), source);
+    assert!(
+        app.session.status.contains("review"),
+        "{}",
+        app.session.status
+    );
+    assert!(app.session.proposal_review.is_some());
+    Ok(())
+}
+
 #[test]
 fn terminal_paste_preserves_line_breaks_in_editor_and_chat() -> anyhow::Result<()> {
     let (_directory, mut app) = application()?;

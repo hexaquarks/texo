@@ -541,6 +541,7 @@ impl App {
             }
             KeyCode::Char('y') => self.open_history(),
             KeyCode::Char('b') => self.start_render(),
+            KeyCode::Char('f') => self.format_current_latex(),
             KeyCode::Char('e') => self.open_export(),
             KeyCode::Char('o') => self.open_pdf_externally(),
             KeyCode::Char('p') => self.focus = Focus::Preview,
@@ -582,6 +583,33 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn format_current_latex(&mut self) {
+        if self.focus != Focus::Editor {
+            return;
+        }
+        if self.session.history.view.is_some() {
+            self.session.status = "Return to Working copy before formatting.".into();
+            return;
+        }
+        if self.session.proposal_review.is_some() {
+            self.session.status = "Finish the review before formatting.".into();
+            return;
+        }
+        if !self.editor_has_focus() {
+            return;
+        }
+
+        self.session.status = match self.session.editor.format_latex() {
+            Ok(true) => "Formatted LaTeX.".into(),
+            Ok(false) => "LaTeX is already formatted.".into(),
+            Err(error) => {
+                // The formatter can unwind. Redraw in case the panic hook wrote to the terminal.
+                self.repaint_terminal = true;
+                error.to_string()
+            }
+        };
     }
 
     pub(super) fn handle_review_click(
