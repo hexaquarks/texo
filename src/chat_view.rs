@@ -385,13 +385,12 @@ impl Assistant {
             return;
         }
 
-        let label = match self.transcript.copy_notice() {
-            Some(notice) => notice,
-            None if !self.is_running() => "Drag to select · Ctrl+C to copy",
-            None => return,
+        let Some(notice) = self.transcript.copy_notice() else {
+            return;
         };
+
         let last_row = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-        frame.render_widget(Paragraph::new(label).style(theme::muted()), last_row);
+        frame.render_widget(Paragraph::new(notice).style(theme::muted()), last_row);
     }
 
     fn activity_height(&self) -> u16 {

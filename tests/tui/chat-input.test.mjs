@@ -33,6 +33,7 @@ test('Ctrl+C clears the multiline chat draft and keeps the transcript', async ()
         await paste(terminal, 'First draft line\nSecond draft line');
         await terminal.getByText('Second draft line').expect();
         await terminal.getByText('Clear draft').expect({ timeout: 1_000 });
+        assert.doesNotMatch(await terminal.text(), /Drag to select|Ctrl\+C to copy/i);
 
         await terminal.press('Ctrl+c');
         await terminal.getByText('Ask Texo...').expect();
