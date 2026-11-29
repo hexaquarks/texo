@@ -59,7 +59,9 @@ impl PathField<'_> {
     }
 
     fn accepts_file(self, resolved: &Path) -> bool {
-        matches!(self, Self::Import) && crate::resume_project::has_tex_extension(resolved)
+        matches!(self, Self::Import)
+            && (crate::resume_project::has_tex_extension(resolved)
+                || crate::resume_project::has_pdf_extension(resolved))
     }
 
     fn is_complete(self, typed: &str) -> bool {

@@ -2,6 +2,7 @@ use std::{
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -14,22 +15,36 @@ const MAX_IMPORT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_IMPORT_FILES: usize = 10_000;
 
 pub struct ImportPlan {
-    pub source: PathBuf,
+    source: PathBuf,
     pub candidates: Vec<PathBuf>,
     outputs: Option<ProjectOutputs>,
     label: Option<ResumeLabel>,
+    pdf_staging: Option<tempfile::TempDir>,
 }
 
 impl ImportPlan {
+    pub fn prepare_pdf(path: &Path, cancelled: &AtomicBool) -> Result<Self> {
+        let staging = tempfile::tempdir().context("Could not stage the converted resume")?;
+        texo::pdf_import::prepare(path, &staging.path().join("main.tex"), cancelled)?;
+
+        let mut plan = Self::inspect(staging.path())?;
+        plan.pdf_staging = Some(staging);
+        Ok(plan)
+    }
+
+    pub fn is_converted_pdf(&self) -> bool {
+        self.pdf_staging.is_some()
+    }
+
     pub fn inspect(path: &Path) -> Result<Self> {
         let path = path
             .canonicalize()
-            .context("Choose an existing TeX file or project folder")?;
+            .context("Choose an existing TeX file, PDF file, or project folder")?;
 
         if path.is_file() {
             ensure!(
                 super::has_tex_extension(&path),
-                "Choose a .tex file or project folder"
+                "Choose a .tex file, .pdf file, or project folder"
             );
 
             let directory = path.parent().context("Source needs a parent folder")?;
@@ -41,6 +56,7 @@ impl ImportPlan {
                 outputs,
                 candidates: vec![PathBuf::from(path.file_name().unwrap())],
                 label: None,
+                pdf_staging: None,
             });
         }
 
@@ -83,6 +99,7 @@ impl ImportPlan {
             candidates,
             outputs: None,
             label: None,
+            pdf_staging: None,
         })
     }
 
@@ -93,6 +110,7 @@ impl ImportPlan {
             candidates: vec![project.manifest.entrypoint],
             outputs: Some(outputs),
             label: project.manifest.label,
+            pdf_staging: None,
         }
     }
 

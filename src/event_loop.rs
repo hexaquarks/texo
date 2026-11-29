@@ -32,6 +32,9 @@ impl App {
             self.receive_background_builds();
             self.receive_assistant();
             self.receive_proposed_render();
+            if let Some(dialog) = &mut self.project_dialog {
+                dialog.receive_pdf_import();
+            }
             repaint |= (was_history_loading != self.history_preview_loading()
                 || was_proposed_loading != self.session.proposed_job.is_some()
                 || previous_preview_area != self.preview_area(area))
@@ -133,6 +136,10 @@ impl App {
         let preparing_image =
             preparing_thumbnail || (!self.overlay_open() && self.active_preview().is_preparing());
         let running_job = self.history_preview_loading()
+            || self
+                .project_dialog
+                .as_ref()
+                .is_some_and(crate::project_dialog::ProjectDialog::is_importing_pdf)
             || self.session.job.is_some()
             || self.session.proposed_job.is_some()
             || self.session.assistant.is_running()

@@ -18,6 +18,15 @@ pub(crate) fn run(
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<String> {
+    run_with_stdout(command, timeout, cancelled, None)
+}
+
+pub(crate) fn run_with_stdout(
+    command: &mut Command,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+    stdout: Option<(&File, u64)>,
+) -> Result<String> {
     ensure!(!cancelled.load(Ordering::Relaxed), "Render cancelled");
     let program = command.get_program().to_string_lossy().into_owned();
     let mut output = tempfile::tempfile()?;
@@ -29,7 +38,10 @@ pub(crate) fn run(
 
     // File-backed output avoids blocking the child on a full pipe during verbose TeX errors.
     command.stdin(Stdio::null());
-    command.stdout(output.try_clone()?);
+    match stdout {
+        Some((file, _)) => command.stdout(file.try_clone()?),
+        None => command.stdout(output.try_clone()?),
+    };
     command.stderr(output.try_clone()?);
     let child = command.spawn().with_context(|| {
         format!("Could not start {program}. Install the required tool and ensure it is on PATH")
@@ -47,9 +59,18 @@ pub(crate) fn run(
             output.metadata()?.len() <= MAX_PROCESS_OUTPUT_BYTES,
             "{program} exceeded its diagnostic output limit"
         );
+        if let Some((file, limit)) = stdout {
+            ensure!(
+                file.metadata()?.len() <= limit,
+                "{program} exceeded its output limit"
+            );
+        }
 
         if let Some(status) = status {
             let diagnostics = read_diagnostics(&mut output)?;
+            if !status.success() && stdout.is_some() && !diagnostics.trim().is_empty() {
+                bail!("{}", diagnostics.trim());
+            }
             ensure!(
                 status.success(),
                 "{program} failed ({status}):\n{diagnostics}"

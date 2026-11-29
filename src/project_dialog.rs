@@ -13,6 +13,7 @@ use crate::{
     actions::Action,
     dialog_ui::{ButtonFocus, DialogAction, FormLayout, buttons, field},
     path_completion::{CompletionEvent, PathCompletion, PathField},
+    pdf_import_job::PdfImportJob,
     resume_project::{ImportPlan, Project, TRASH_DIRECTORY},
     resume_templates::ResumeTemplate,
     template_gallery::TemplateGallery,
@@ -40,6 +41,7 @@ pub struct ProjectDialog {
     pub reviewed_disk_source: Option<String>,
     pub losses: Vec<&'static str>,
     pub plan: Option<ImportPlan>,
+    pdf_import: Option<PdfImportJob>,
     pub selection: ListState,
     pub error: String,
 }
@@ -103,6 +105,7 @@ impl ProjectDialog {
             reviewed_disk_source: None,
             losses: Vec::new(),
             plan: None,
+            pdf_import: None,
             selection: ListState::default().with_selected(Some(0)),
             error: String::new(),
         }
@@ -142,6 +145,7 @@ impl ProjectDialog {
 
     fn action_label(&self) -> &str {
         match self.action {
+            Action::ImportResume if self.is_importing_pdf() => "Converting PDF…",
             Action::ImportResume if self.plan.is_none() => "Review import",
             Action::ImportResume => "Import resume",
             Action::RenameResume => "Rename",
@@ -197,7 +201,46 @@ impl ProjectDialog {
                 .is_some_and(TemplateGallery::is_preparing_thumbnail)
     }
 
+    pub fn is_importing_pdf(&self) -> bool {
+        self.pdf_import.is_some()
+    }
+
+    pub fn start_pdf_import(&mut self, job: PdfImportJob) {
+        self.pdf_import = Some(job);
+        self.completion = PathCompletion::default();
+        self.error.clear();
+    }
+
+    pub fn receive_pdf_import(&mut self) {
+        let Some(result) = self.pdf_import.as_ref().and_then(PdfImportJob::poll) else {
+            return;
+        };
+
+        self.pdf_import = None;
+        match result {
+            Ok(plan) => {
+                self.plan = Some(plan);
+                self.review_import();
+            }
+            Err(error) => {
+                self.edit_import();
+                self.error = error.to_string();
+            }
+        }
+    }
+
     pub fn handle_event(&mut self, event: Event, screen: Rect) -> Option<DialogAction> {
+        if self.is_importing_pdf() {
+            let cancel = match event {
+                Event::Key(key) => key.code == KeyCode::Esc,
+                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    self.layout(screen).buttons[0].contains(Position::new(mouse.column, mouse.row))
+                }
+                _ => false,
+            };
+            return cancel.then_some(DialogAction::Cancel);
+        }
+
         if self.focus == Control::Templates
             && let Some(gallery) = &mut self.gallery
         {
@@ -404,7 +447,7 @@ impl ProjectDialog {
                 .draw_form(frame, &layout, title, self.focus == Control::Source);
 
             if matches!(self.action, Action::ImportResume) {
-                "Choose a .tex file or a project folder.".into()
+                "Choose a .tex file, .pdf file, or project folder.".into()
             } else {
                 Cow::Borrowed(self.context.as_str())
             }
@@ -430,11 +473,13 @@ impl ProjectDialog {
                 layout.row(3, 8),
                 &mut self.selection,
             );
-            frame.render_widget(
-                Paragraph::new("Supporting files are copied; originals stay untouched.")
-                    .style(theme::muted()),
-                layout.row(11, 2),
-            );
+            if !plan.is_converted_pdf() {
+                frame.render_widget(
+                    Paragraph::new("Supporting files are copied; originals stay untouched.")
+                        .style(theme::muted()),
+                    layout.row(11, 2),
+                );
+            }
         } else if self.confirmation() {
             let prompt = match self.action {
                 Action::DeleteResume => "Move the resume folder to the workspace trash?",
