@@ -240,6 +240,10 @@ impl Transcript {
         self.copy_notice
     }
 
+    pub(super) fn has_selection(&self) -> bool {
+        self.selection.as_ref().and_then(Selection::range).is_some()
+    }
+
     pub(super) fn draw(
         &mut self,
         frame: &mut Frame,

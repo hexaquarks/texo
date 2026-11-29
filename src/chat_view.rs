@@ -27,6 +27,7 @@ const REVIEW_CONTROLS_HEIGHT: u16 = 2;
 const CHAT_TITLE_WIDTH: u16 = 13;
 
 const MODEL_LABEL_HEIGHT: u16 = 1;
+const COMPOSER_FOOTER_GAP: usize = 2;
 
 const PROMPT_WIDTH: u16 = 2;
 
@@ -285,10 +286,7 @@ impl Assistant {
             Block::default().style(Style::default().bg(theme::BUTTON)),
             input,
         );
-        frame.render_widget(
-            Paragraph::new(format!(" {}", self.model_label())).style(theme::muted()),
-            model,
-        );
+        self.draw_composer_footer(frame, model, focused, prefix);
         self.input.set_block(input_block());
         self.input.set_cursor_style(if focused {
             Style::default().add_modifier(Modifier::REVERSED)
@@ -301,6 +299,25 @@ impl Assistant {
             Paragraph::new("› ").style(Style::default().fg(theme::TEAL).bg(theme::BUTTON)),
             prompt,
         );
+    }
+
+    fn draw_composer_footer(&self, frame: &mut Frame, area: Rect, focused: bool, prefix: &str) {
+        let model = Line::from(format!(" {}", self.model_label()));
+        let width = model.width();
+        frame.render_widget(Paragraph::new(model).style(theme::muted()), area);
+
+        if !focused
+            || !self.can_clear_draft()
+            || self.transcript.has_selection()
+            || prefix.eq_ignore_ascii_case("Ctrl-c")
+        {
+            return;
+        }
+
+        let hint = theme::shortcuts(&[("Ctrl+C", "Clear draft")]);
+        if width + COMPOSER_FOOTER_GAP + hint.width() <= usize::from(area.width) {
+            frame.render_widget(Paragraph::new(hint).alignment(Alignment::Right), area);
+        }
     }
 
     #[cfg(test)]
@@ -368,13 +385,12 @@ impl Assistant {
             return;
         }
 
-        let label = match self.transcript.copy_notice() {
-            Some(notice) => notice,
-            None if !self.is_running() => "Drag to select · Ctrl+C to copy",
-            None => return,
+        let Some(notice) = self.transcript.copy_notice() else {
+            return;
         };
+
         let last_row = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-        frame.render_widget(Paragraph::new(label).style(theme::muted()), last_row);
+        frame.render_widget(Paragraph::new(notice).style(theme::muted()), last_row);
     }
 
     fn activity_height(&self) -> u16 {

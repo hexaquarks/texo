@@ -2,6 +2,28 @@ use super::test_support::*;
 use super::*;
 
 #[test]
+fn ctrl_c_clears_only_the_current_resumes_chat_draft() -> anyhow::Result<()> {
+    let (directory, mut app) = application()?;
+    let first = app.session.editor.path.clone();
+    let second = directory.path().join("second.tex");
+    app.session.editor.text.insert_str("Unsaved edit ");
+    app.session.assistant.input.insert_str("Keep this draft");
+
+    app.open_document(second.clone());
+    app.session.assistant.input.insert_str("Clear this draft");
+    app.focus = Focus::Assistant;
+    let area = Rect::new(0, 0, 160, 50);
+    let clear = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!app.handle_event(clear, area));
+
+    app.open_document(first);
+    assert_eq!(app.session.assistant.input.lines(), &["Keep this draft"]);
+    app.open_document(second);
+    assert!(app.session.assistant.input.is_empty());
+    Ok(())
+}
+
+#[test]
 fn switching_projects_preserves_unsaved_undo_chat_and_pending_review() -> anyhow::Result<()> {
     let directory = tempfile::tempdir()?;
     let first = resume_project::create(directory.path(), "General")?;

@@ -23,6 +23,30 @@ test('Ctrl+J and raw LF add chat lines without submitting', async () => {
     });
 });
 
+test('Ctrl+C clears the multiline chat draft and keeps the transcript', async () => {
+    await withTexo('chat-clear-draft', async ({ terminal }) => {
+        await prefix(terminal, 'j');
+        await paste(terminal, '/unknown');
+        await terminal.press('Enter');
+        await terminal.getByText('Unknown command.').expect();
+
+        await paste(terminal, 'First draft line\nSecond draft line');
+        await terminal.getByText('Second draft line').expect();
+        await terminal.getByText('Clear draft').expect({ timeout: 1_000 });
+        assert.doesNotMatch(await terminal.text(), /Drag to select|Ctrl\+C to copy/i);
+
+        await terminal.press('Ctrl+c');
+        await terminal.getByText('Ask Texo...').expect();
+        await terminal.getByText('First draft line').expect({ not: true });
+        await terminal.getByText('Second draft line').expect({ not: true });
+        await terminal.getByText('Clear draft').expect({ not: true });
+        await terminal.getByText('Unknown command.').expect();
+
+        await terminal.write('Ready for another draft');
+        await terminal.getByText('Ready for another draft').expect();
+    });
+});
+
 test('chat OS clipboard copy preserves the composer draft', {
     skip: process.env.TEXO_CLIPBOARD_GUARDED !== '1' ? 'Run test:clipboard to preserve the OS pasteboard' : false,
 }, async () => {
@@ -39,6 +63,7 @@ test('chat OS clipboard copy preserves the composer draft', {
         execFileSync('pbcopy', { input: 'Clipboard seed' });
         const reply = await terminal.getByText('Unknown command.').location();
         await terminal.mouse.drag(reply.start.column, reply.start.row, reply.end.column, reply.end.row);
+        await terminal.getByText('Clear draft').expect({ not: true });
         await terminal.press('Ctrl+c');
         await terminal.getByText('Copied chat selection').expect();
         assert.equal(execFileSync('pbpaste', { encoding: 'utf8' }), 'Unknown command.');

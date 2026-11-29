@@ -7,7 +7,7 @@ use ratatui::{
     layout::Rect,
     style::Style,
 };
-use ratatui_textarea::{TextArea, WrapMode};
+use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use texo::{
     auth::{Keychain, Profile, Provider, disconnect},
     resume_tools::{DocumentSummary, DocumentWorkspace},
@@ -281,6 +281,26 @@ impl Assistant {
 
     pub fn is_running(&self) -> bool {
         self.job.is_some()
+    }
+
+    fn can_clear_draft(&self) -> bool {
+        !self.is_running() && !self.input.is_empty() && !self.input.is_selecting()
+    }
+
+    pub fn clear_draft(&mut self) -> bool {
+        if !self.can_clear_draft() {
+            return false;
+        }
+
+        // Delete as one edit so the composer keeps its undo history and copied text.
+        self.input.move_cursor(CursorMove::Jump(0, 0));
+        self.input.start_selection();
+        self.input.move_cursor(CursorMove::Bottom);
+        self.input.move_cursor(CursorMove::End);
+        self.input.delete_next_char();
+        self.command_selection = 0;
+
+        true
     }
 
     pub fn submit(

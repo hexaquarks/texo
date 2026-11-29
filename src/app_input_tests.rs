@@ -322,15 +322,107 @@ fn ctrl_c_quits_only_navigation_panes_without_a_dialog() -> anyhow::Result<()> {
         app.focus = focus;
         assert!(app.handle_event(Event::Key(key), area));
     }
-    for focus in [Focus::Editor, Focus::Assistant] {
-        app.focus = focus;
-        assert!(!app.handle_event(Event::Key(key), area));
-    }
+
+    app.session.assistant.input.insert_str("Keep this draft");
+    app.focus = Focus::Editor;
+    assert!(!app.handle_event(Event::Key(key), area));
+    assert_eq!(app.session.assistant.input.lines(), &["Keep this draft"]);
 
     app.focus = Focus::Projects;
     app.open_project_dialog(Action::NewResume);
-    assert!(!app.handle_event(Event::Key(key), area));
-    assert!(app.project_dialog.is_some());
+    for focus in [Focus::Projects, Focus::Assistant] {
+        app.focus = focus;
+        assert!(!app.handle_event(Event::Key(key), area));
+        assert!(app.project_dialog.is_some());
+        assert_eq!(app.session.assistant.input.lines(), &["Keep this draft"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn ctrl_c_clears_the_multiline_chat_draft_and_keeps_focus() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 160, 50);
+    let source = app.session.editor.source();
+    app.focus = Focus::Assistant;
+    app.handle_event(Event::Paste("First line\nSecond line\n".into()), area);
+    app.session.assistant.input.move_cursor(CursorMove::Top);
+
+    let clear = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!app.handle_event(clear, area));
+    assert!(app.session.assistant.input.is_empty());
+    assert_eq!(app.session.assistant.input.cursor(), (0, 0));
+    assert!(app.focus == Focus::Assistant);
+    assert_eq!(app.session.editor.source(), source);
+
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT)),
+        area,
+    );
+    assert_eq!(app.session.assistant.input.lines(), &["N"]);
+    Ok(())
+}
+
+#[test]
+fn ctrl_c_copies_the_composer_selection_before_clearing() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 160, 50);
+    app.focus = Focus::Assistant;
+    app.handle_event(Event::Paste("First line\nSecond line".into()), area);
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Home, KeyModifiers::SHIFT)),
+        area,
+    );
+
+    let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!app.handle_event(Event::Key(copy), area));
+    assert_eq!(
+        app.session.assistant.input.lines(),
+        &["First line", "Second line"]
+    );
+    assert_eq!(app.session.assistant.input.yank_text(), "Second line");
+
+    let mut repeat = copy;
+    repeat.kind = ratatui::crossterm::event::KeyEventKind::Repeat;
+    assert!(!app.handle_event(Event::Key(repeat), area));
+    assert_eq!(
+        app.session.assistant.input.lines(),
+        &["First line", "Second line"]
+    );
+
+    assert!(!app.handle_event(Event::Key(copy), area));
+    assert!(app.session.assistant.input.is_empty());
+    assert_eq!(app.session.assistant.input.yank_text(), "Second line");
+    Ok(())
+}
+
+#[test]
+fn running_chat_request_keeps_its_draft_and_escape_cancels() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 160, 50);
+    app.focus = Focus::Assistant;
+    let source = app.session.editor.source();
+    let _pending = app.session.assistant.pending_request(source);
+    app.handle_event(Event::Paste("Next draft\nMore detail".into()), area);
+
+    let control_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!app.handle_event(Event::Key(control_c), area));
+    assert!(app.session.assistant.is_running());
+    assert_eq!(
+        app.session.assistant.input.lines(),
+        &["Next draft", "More detail"]
+    );
+
+    let escape = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!app.handle_event(escape, area));
+    assert!(!app.session.assistant.is_running());
+    assert_eq!(
+        app.session.assistant.input.lines(),
+        &["Next draft", "More detail"]
+    );
+
+    assert!(!app.handle_event(Event::Key(control_c), area));
+    assert!(app.session.assistant.input.is_empty());
     Ok(())
 }
 
