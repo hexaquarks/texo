@@ -246,7 +246,7 @@ impl PermissionsDialog {
 
         frame.render_widget(Paragraph::new(theme::shortcuts(&hints)), layout.hints);
         if !self.grants.is_empty() {
-            let label = Line::from(vec![Span::raw("Revoke  "), theme::keycap("Del")]);
+            let label = Line::from(vec![Span::raw(" Revoke "), theme::keycap("Del")]);
             frame.render_widget(
                 Paragraph::new(label)
                     .alignment(Alignment::Center)
