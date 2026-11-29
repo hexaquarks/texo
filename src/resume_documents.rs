@@ -181,6 +181,14 @@ impl DocumentWorkspace for WorkspaceDocuments {
         self.current.is_some()
     }
 
+    fn external_file_root(&self) -> Option<&Path> {
+        #[cfg(unix)]
+        return Some(&self.root);
+
+        #[cfg(not(unix))]
+        None
+    }
+
     fn has_pending_proposal(&self) -> bool {
         self.current
             .as_ref()

@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    external_resume::{self, ExternalAccess, MAX_FILTER_BYTES, MAX_PATH_BYTES},
     llm::AssistantReply,
     tools::{ToolDefinition, ToolSet},
 };
 
 pub const MAX_DRAFT_BYTES: usize = 128 * 1024;
+pub const MAX_RESUME_NAME_CHARS: usize = 80;
 pub const CURRENT_DOCUMENT_ID: &str = "current";
 
 #[derive(Debug, Serialize)]
@@ -26,6 +28,9 @@ pub struct DocumentSummary {
 pub trait DocumentWorkspace: Send {
     fn has_current(&self) -> bool;
     fn has_pending_proposal(&self) -> bool;
+    fn external_file_root(&self) -> Option<&Path> {
+        None
+    }
     fn validate_current(&self) -> Result<()>;
     fn list(&self) -> Result<Vec<DocumentSummary>>;
     /// The current document's source lives in the task draft.
@@ -46,6 +51,7 @@ pub struct ResumeTools {
     build: Option<crate::sandbox::CompiledDraft>,
     directory: Option<PathBuf>,
     workspace: Option<Box<dyn DocumentWorkspace>>,
+    external_access: Option<Box<dyn ExternalAccess>>,
     pub created_for_review: Option<DocumentSummary>,
 }
 
@@ -58,6 +64,7 @@ impl ResumeTools {
             build: None,
             directory: None,
             workspace: None,
+            external_access: None,
             created_for_review: None,
         }
     }
@@ -84,6 +91,11 @@ impl ResumeTools {
 
     pub fn in_workspace(mut self, workspace: Box<dyn DocumentWorkspace>) -> Self {
         self.workspace = Some(workspace);
+        self
+    }
+
+    pub fn with_external_access(mut self, access: Box<dyn ExternalAccess>) -> Self {
+        self.external_access = Some(access);
         self
     }
 
@@ -136,6 +148,56 @@ impl ResumeTools {
         }))
     }
 
+    fn external_files(&self) -> Option<(&Path, &dyn ExternalAccess)> {
+        Some((
+            self.workspace.as_ref()?.external_file_root()?,
+            self.external_access.as_deref()?,
+        ))
+    }
+
+    fn search_resume_files(&self, arguments: &Value, cancelled: &AtomicBool) -> Result<Value> {
+        let request: SearchResumeFiles = serde_json::from_value(arguments.clone())
+            .context("search_resume_files requires only directory and name_contains")?;
+        let (root, access) = self
+            .external_files()
+            .context("File search is unavailable")?;
+
+        external_resume::search(
+            root,
+            &request.directory,
+            &request.name_contains,
+            access,
+            cancelled,
+        )
+    }
+
+    fn import_resume_file(&mut self, arguments: &Value, cancelled: &AtomicBool) -> Result<Value> {
+        let request: ImportResumeFile = serde_json::from_value(arguments.clone())
+            .context("import_resume_file requires only path and name")?;
+        ensure!(
+            self.created_for_review.is_none(),
+            "This turn already created a resume for review"
+        );
+        let name = validate_resume_name(&request.name)?;
+        let (root, access) = self
+            .external_files()
+            .context("File import is unavailable")?;
+
+        let tex = external_resume::read_source(root, &request.path, access, cancelled)?;
+        validate_source(&tex)?;
+        access.check_active(cancelled)?;
+
+        let created = self.workspace()?.create(name, None, Some(&tex))?;
+        let result = json!({
+            "created": created,
+            "saved": true,
+            "preview_on_completion": true,
+        });
+        self.created_for_review = Some(created);
+
+        Ok(result)
+    }
+
     fn create_resume(&mut self, arguments: &Value) -> Result<Value> {
         let request: CreateResume = serde_json::from_value(arguments.clone()).map_err(|_| {
             anyhow!("create_resume requires a name and accepts source_document_id and tex")
@@ -164,6 +226,20 @@ impl ResumeTools {
 
         Ok(result)
     }
+}
+
+pub fn validate_resume_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    ensure!(
+        !name.is_empty() && name.chars().count() <= MAX_RESUME_NAME_CHARS,
+        "Use a name between 1 and {MAX_RESUME_NAME_CHARS} characters"
+    );
+    ensure!(
+        !name.chars().any(char::is_control),
+        "Names cannot contain control characters"
+    );
+
+    Ok(name)
 }
 
 fn validate_source(tex: &str) -> Result<()> {
@@ -196,6 +272,20 @@ struct CreateResume {
     name: String,
     source_document_id: Option<String>,
     tex: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchResumeFiles {
+    directory: String,
+    name_contains: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportResumeFile {
+    path: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -306,6 +396,10 @@ impl ToolSet for ResumeTools {
             ]);
         }
 
+        if self.external_files().is_some() {
+            definitions.extend(external_file_definitions());
+        }
+
         definitions
     }
 
@@ -366,6 +460,8 @@ impl ToolSet for ResumeTools {
                 bounded_document_result(json!({"documents": self.workspace()?.list()?}))
             }
             "create_resume" => self.create_resume(arguments),
+            "search_resume_files" => self.search_resume_files(arguments, cancelled),
+            "import_resume_file" => self.import_resume_file(arguments, cancelled),
             "propose_edit" => {
                 let edit: ProposedEdit = serde_json::from_value(arguments.clone())
                     .map_err(|_| anyhow!("propose_edit requires only a tex string"))?;
@@ -400,6 +496,51 @@ impl ToolSet for ResumeTools {
 
         Ok(reply)
     }
+}
+
+fn external_file_definitions() -> [ToolDefinition; 2] {
+    [
+        ToolDefinition {
+            name: "search_resume_files".into(),
+            description: concat!(
+                "Find regular .tex files directly in one directory the user names. ",
+                "Returns a bounded list of names and sizes, without reading files or searching subfolders. ",
+                "Use an empty name_contains to omit the filename filter. ",
+                "Texo asks for permission to list the exact folder outside the workspace. If denied, do not retry.",
+            )
+            .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "directory": {"type": "string", "maxLength": MAX_PATH_BYTES},
+                    "name_contains": {"type": "string", "maxLength": MAX_FILTER_BYTES}
+                },
+                "required": ["directory", "name_contains"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "import_resume_file".into(),
+            description: concat!(
+                "Copy one standalone .tex file explicitly selected by the user into a new managed resume. ",
+                "Use the exact absolute path. If multiple files match, ask the user which to import. ",
+                "Texo asks for permission to read a file outside the workspace. If denied, do not retry. ",
+                "Import copies only the selected file and returns project metadata. ",
+                "Texo opens and builds the copy for review. Use read_resume on that copy only if the user asks ",
+                "you to work with its text.",
+            )
+            .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "maxLength": MAX_PATH_BYTES},
+                    "name": {"type": "string", "maxLength": MAX_RESUME_NAME_CHARS}
+                },
+                "required": ["path", "name"],
+                "additionalProperties": false
+            }),
+        },
+    ]
 }
 
 #[cfg(test)]

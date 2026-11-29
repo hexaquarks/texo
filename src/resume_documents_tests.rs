@@ -329,3 +329,118 @@ fn assistant_rejects_a_replaced_workspace_at_submission_and_execution() -> Resul
 
     Ok(())
 }
+
+#[cfg(unix)]
+mod external_import {
+    use std::{
+        path::Path,
+        sync::{Arc, Mutex},
+    };
+
+    use texo::{
+        external_resume::ExternalAccess,
+        file_permissions::{FileOperation, FilePermission},
+    };
+
+    use super::*;
+
+    struct Access {
+        allow: bool,
+        seen: Arc<Mutex<Vec<FilePermission>>>,
+    }
+
+    impl ExternalAccess for Access {
+        fn authorize(&self, scope: &FilePermission, cancelled: &AtomicBool) -> Result<()> {
+            self.check_active(cancelled)?;
+            self.seen.lock().unwrap().push(scope.clone());
+            anyhow::ensure!(self.allow, "File access was denied");
+            Ok(())
+        }
+
+        fn check_active(&self, cancelled: &AtomicBool) -> Result<()> {
+            anyhow::ensure!(
+                !cancelled.load(std::sync::atomic::Ordering::Acquire),
+                "Cancelled"
+            );
+            Ok(())
+        }
+    }
+
+    fn import_request(path: &Path) -> serde_json::Value {
+        json!({"path": path, "name": "Imported resume"})
+    }
+
+    #[test]
+    fn external_tools_gate_listing_and_reading_and_import_only_the_selected_tex() -> Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let root = fixture.path().canonicalize()?;
+        let workspace = root.join("workspace");
+        let outside = root.join("outside");
+        fs::create_dir(&workspace)?;
+        fs::create_dir(&outside)?;
+
+        let path = outside.join("selected.tex");
+        let source = crate::editor::STARTER_DOCUMENT;
+        fs::write(&path, source)?;
+        fs::write(outside.join("notes.txt"), "Unrelated sibling")?;
+        fs::create_dir(outside.join("nested.tex"))?;
+        std::os::unix::fs::symlink(&path, outside.join("link.tex"))?;
+
+        let app = App::with_workspace(
+            Editor::placeholder(Workspace::placeholder_path(&workspace))?,
+            Preview::default(),
+            workspace.clone(),
+        )?;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut denied = document_tools(&app)?.with_external_access(Box::new(Access {
+            allow: false,
+            seen: Arc::clone(&seen),
+        }));
+
+        let cancelled = AtomicBool::new(false);
+        let search = json!({"directory": outside, "name_contains": ""});
+        let import = import_request(&path);
+        assert!(
+            denied
+                .execute("search_resume_files", &search, &cancelled)
+                .is_err()
+        );
+        assert!(
+            denied
+                .execute("import_resume_file", &import, &cancelled)
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(&workspace)?.count(), 0);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                FilePermission::new(&workspace, &outside, FileOperation::ListDirectory)?,
+                FilePermission::new(&workspace, &path, FileOperation::ReadFile)?,
+            ]
+        );
+
+        let mut allowed = document_tools(&app)?.with_external_access(Box::new(Access {
+            allow: true,
+            seen: Arc::clone(&seen),
+        }));
+        let found = allowed.execute("search_resume_files", &search, &cancelled)?;
+        assert_eq!(
+            found["matches"],
+            json!([{"name": "selected.tex", "size_bytes": source.len()}])
+        );
+
+        let imported = allowed.execute("import_resume_file", &import, &cancelled)?;
+        assert_eq!(imported["saved"], true);
+        assert_eq!(imported["preview_on_completion"], true);
+        assert!(imported.get("tex").is_none());
+
+        let catalog = resume_project::discover(&workspace)?;
+        let [project] = catalog.projects.as_slice() else {
+            anyhow::bail!("Expected exactly one managed project");
+        };
+        assert_eq!(fs::read_to_string(project.document())?, source);
+        assert_eq!(fs::read_dir(&project.root)?.count(), 2);
+        assert_eq!(fs::read_to_string(path)?, source);
+        Ok(())
+    }
+}
