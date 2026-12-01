@@ -351,6 +351,12 @@ impl App {
         }
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if let Some(action) = self.footer_action(&layout, position) {
+                self.session.editor.cancel_pending_commands();
+                self.handle_prefix_action(KeyCode::Char(action), area);
+                return;
+            }
+
             let [compile, export] = self.pdf_toolbar_buttons(layout.preview);
             if compile.contains(position) {
                 self.focus = Focus::Preview;

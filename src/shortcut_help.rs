@@ -144,7 +144,7 @@ impl App {
 
     pub(super) fn handle_shortcut_help(&mut self, event: Event, area: Rect) {
         let modal = self.shortcut_modal_area(area);
-        let [_, _, _, _, content, _, _] = self.shortcut_layout(modal);
+        let [_, _, search, _, content, _, _] = self.shortcut_layout(modal);
         let page = usize::from(content.height.max(1));
         let limit = self.shortcut_scroll_limit(area);
         self.shortcut_scroll = self.shortcut_scroll.min(limit);
@@ -202,7 +202,9 @@ impl App {
                 }
                 MouseEventKind::Down(MouseButton::Left) => {
                     let position = Position::new(mouse.column, mouse.row);
-                    if !modal.contains(position) {
+                    if search.contains(position) {
+                        self.shortcut_searching = true;
+                    } else if !modal.contains(position) {
                         self.shortcuts_open = false;
                     }
                 }

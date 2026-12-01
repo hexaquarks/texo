@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Layout, Position, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph, Wrap},
@@ -166,7 +166,7 @@ impl App {
         self.draw_preview(frame, preview, &source_state);
         self.draw_diagnostics(frame, &layout);
 
-        self.draw_status_bar(frame, layout.status, layout.preview.is_empty());
+        self.draw_status_bar(frame, &layout);
 
         if let Some(menu) = &mut self.actions {
             menu.draw(frame);
@@ -198,60 +198,110 @@ impl App {
         }
     }
 
-    fn draw_status_bar(&self, frame: &mut Frame, area: Rect, preview_hidden: bool) {
+    fn status_bar(&self, layout: &WorkspaceLayout) -> StatusBar {
+        let area = layout.status;
         let prefix = self.prefix.label();
-        let help = format!("{prefix} ?");
-        let settings = format!("{prefix} s");
-        let tree = format!("{prefix} t");
-        let tree_action = if self.projects_visible {
+        let control = |key, label| FooterItem::new(&format!("{prefix} {key}"), label, Some(key));
+        let tree_label = if self.projects_visible {
             "Hide tree"
         } else {
             "Show tree"
         };
+        let tree = control('t', tree_label);
+        let tree_width = tree.width() + FOOTER_GAP;
 
-        let mut tree_hint = theme::shortcuts(&[(&tree, tree_action)]);
-        tree_hint.push_span("  ");
-        let mut hint = theme::shortcuts(&[
-            (&prefix, "Prefix"),
-            (&settings, "Settings"),
-            (&help, "Shortcuts"),
-        ]);
-        if preview_hidden && !self.session.empty_workspace {
-            let preview = format!("{prefix} p");
-            hint = theme::shortcuts(&[(&preview, "PDF"), (&help, "Help")]);
-            if hint.width() > usize::from(area.width) {
-                hint = theme::shortcuts(&[(&preview, "PDF")]);
+        let controls = if layout.preview.is_empty() && !self.session.empty_workspace {
+            let mut controls = vec![control('p', "PDF"), control('?', "Help")];
+            let settings = control('s', "Settings");
+            // Keep space for the existing compact controls before adding Settings.
+            if tree_width + footer_width(&controls) + FOOTER_GAP + settings.width() <= area.width {
+                controls.insert(1, settings);
+            } else if footer_width(&controls) > area.width {
+                controls.pop();
             }
-        } else if tree_hint.width() + hint.width() > usize::from(area.width) {
-            hint = theme::shortcuts(&[(&help, "Help")]);
-        }
-        if tree_hint.width() + hint.width() > usize::from(area.width) {
-            tree_hint = Line::default();
+            controls
+        } else {
+            let controls = vec![
+                FooterItem::new(&prefix, "Prefix", None),
+                control('s', "Settings"),
+                control('?', "Shortcuts"),
+            ];
+            if tree_width + footer_width(&controls) <= area.width {
+                controls
+            } else {
+                vec![control('?', "Help")]
+            }
+        };
+
+        let controls_width = footer_width(&controls);
+        let controls_start = area.right() - controls_width.min(area.width);
+        let mut status_start = area.x;
+        let mut items = Vec::new();
+
+        if tree_width + controls_width <= area.width {
+            let rect = Rect::new(area.x, area.y, tree.width(), area.height);
+            items.push((rect, tree));
+            status_start += tree_width;
         }
 
+        let mut x = controls_start;
+        for item in controls {
+            let width = item.width().min(area.right() - x);
+            items.push((Rect::new(x, area.y, width, area.height), item));
+            x = (x + width).saturating_add(FOOTER_GAP).min(area.right());
+        }
+
+        StatusBar {
+            status: Rect::new(
+                status_start,
+                area.y,
+                controls_start - status_start,
+                area.height,
+            ),
+            items,
+        }
+    }
+
+    pub(super) fn footer_action(
+        &self,
+        layout: &WorkspaceLayout,
+        position: Position,
+    ) -> Option<char> {
+        if !layout.status.contains(position) {
+            return None;
+        }
+
+        self.status_bar(layout)
+            .items
+            .into_iter()
+            .find_map(|(rect, item)| {
+                // A clipped keycap or label does not expose the full action.
+                if rect.width == item.width() && rect.contains(position) {
+                    item.action
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn draw_status_bar(&self, frame: &mut Frame, layout: &WorkspaceLayout) {
+        let bar = self.status_bar(layout);
         frame.render_widget(
             Block::default().style(theme::muted().bg(theme::ELEVATED)),
-            area,
+            layout.status,
         );
-        let [tree_control, status, controls] = Layout::horizontal([
-            Constraint::Length(tree_hint.width() as u16),
-            Constraint::Min(0),
-            Constraint::Length(hint.width().min(usize::from(area.width)) as u16),
-        ])
-        .areas(area);
 
         // Keep actionable errors visible when a review replaces the editor title.
         if self.session.proposal_review.is_some() || self.session.history.view.is_some() {
             frame.render_widget(
                 Paragraph::new(self.session.status.as_str()).style(theme::muted()),
-                status,
+                bar.status,
             );
         }
-        frame.render_widget(
-            Paragraph::new(tree_hint).style(theme::muted()),
-            tree_control,
-        );
-        frame.render_widget(Paragraph::new(hint).style(theme::muted()), controls);
+
+        for (rect, item) in bar.items {
+            frame.render_widget(Paragraph::new(item.line).style(theme::muted()), rect);
+        }
     }
 
     pub(super) fn draw_editor(
@@ -745,6 +795,37 @@ fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool) -> Rect {
         area,
     );
     pane_content(area)
+}
+
+const FOOTER_GAP: u16 = 2;
+
+struct FooterItem {
+    line: Line<'static>,
+    action: Option<char>,
+}
+
+impl FooterItem {
+    fn new(key: &str, label: &str, action: Option<char>) -> Self {
+        Self {
+            line: theme::shortcuts(&[(key, label)]),
+            action,
+        }
+    }
+
+    fn width(&self) -> u16 {
+        self.line.width() as u16
+    }
+}
+
+fn footer_width(items: &[FooterItem]) -> u16 {
+    let item_widths: u16 = items.iter().map(FooterItem::width).sum();
+    let gaps = items.len().saturating_sub(1) as u16;
+    item_widths + gaps * FOOTER_GAP
+}
+
+struct StatusBar {
+    status: Rect,
+    items: Vec<(Rect, FooterItem)>,
 }
 
 #[derive(Default)]

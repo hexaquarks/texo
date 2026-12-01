@@ -38,3 +38,36 @@ test('prefix keeps the footer stable and opens a scrollable shortcut list', asyn
         await terminal.press('Escape');
     }, { env: { NO_COLOR: '' } });
 });
+
+test('clicking the Keybindings search row focuses search', async () => {
+    await withTexo('shortcut-search-click', async ({ terminal }) => {
+        await prefix(terminal, '?');
+        await terminal.getByText('Search commands or shortcuts').click();
+        await terminal.press('z', 'o', 'o', 'm');
+        await terminal.getByText('/ zoom').expect({ timeout: 2_000 });
+        await terminal.getByText('Zoom pane').expect();
+        await terminal.getByText('Build PDF', { whitespace: 'exact' }).expect({ not: true });
+        await terminal.press('Enter');
+
+        await terminal.getByText('/ zoom').click();
+        await terminal.press('Backspace', 'm');
+        await terminal.getByText('Enter Apply').expect();
+        await terminal.press('Escape');
+        await terminal.getByText('Search commands or shortcuts').expect();
+
+        await terminal.resize(50, 12);
+        await terminal.getByText('Search commands or shortcuts').click();
+        await terminal.press('z', 'o', 'o', 'm');
+        await terminal.getByText('/ zoom').expect();
+        await terminal.press('Escape');
+
+        const firstGroup = terminal.getByText('General', { whitespace: 'exact' });
+        await firstGroup.expect();
+        await terminal.mouse.scroll('down', { amount: 6 });
+        await firstGroup.expect({ not: true });
+        await terminal.getByText('Build PDF', { whitespace: 'exact' }).expect();
+        await terminal.mouse.scroll('up', { amount: 6 });
+        await firstGroup.expect();
+        await terminal.getByText('Search commands or shortcuts').expect();
+    });
+});

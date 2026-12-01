@@ -117,6 +117,31 @@ test('pending Vim operators cancel on dialogs and focus changes without consumin
     });
 });
 
+test('footer actions cancel pending Vim operators without changing editor focus', async () => {
+    await withTexo('vim-footer', async ({ terminal, workspace }) => {
+        await createResume(terminal, 'Vim footer');
+        const source = 'one two three\nsecond line\n';
+        await terminal.press('Ctrl+a');
+        await paste(terminal, source);
+        await enableVim(terminal);
+
+        await terminal.press('g', 'g', 'd');
+        const pendingOperator = terminal.getByText('NORMAL d');
+        await pendingOperator.expect();
+        await terminal.getByText('Hide tree').click();
+        await terminal.getByText('Show tree').expect();
+        await pendingOperator.expect({ not: true, timeout: 2_000 });
+        await terminal.press('w');
+        assert.equal(await savedSource(terminal, workspace), source);
+
+        await terminal.press('g', 'g', 'd');
+        await terminal.getByText('Prefix', { whitespace: 'exact' }).click();
+        const tree = await terminal.getByText('Show tree').location();
+        await terminal.mouse.click(tree.end.column + 1, tree.end.row);
+        await pendingOperator.expect();
+    });
+});
+
 test('OS clipboard copy, cut, and paste preserve Unicode text', {
     skip: process.env.TEXO_CLIPBOARD_GUARDED !== '1' ? 'Run test:clipboard to preserve the OS pasteboard' : false,
 }, async () => {
