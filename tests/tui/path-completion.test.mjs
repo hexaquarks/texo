@@ -17,7 +17,7 @@ test('Tab and Enter traverse successive import menus, including a single child',
         await prefix(terminal, 'i');
         await paste(terminal, join(root, 'Team'));
         await terminal.press('Enter');
-        await terminal.getByText('Choose an existing TeX file or project folder').expect();
+        await terminal.getByText('Choose an existing TeX file, PDF file, or project folder').expect();
         await terminal.press('Tab');
         await terminal.getByText('› Team Alpha/').expect();
         await terminal.press('Enter', 'Tab');

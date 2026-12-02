@@ -14,6 +14,7 @@ use crate::{
     dialog_ui::DialogAction,
     editor::Editor,
     keybindings::Prefix,
+    pdf_import_job::PdfImportJob,
     project_dialog::ProjectDialog,
     projects::Projects,
     resume_project::{self, ImportPlan},
@@ -555,6 +556,14 @@ impl App {
                 if dialog.plan.is_none() {
                     let source = dialog.source.lines().join("");
                     let path = crate::path_completion::PathField::Import.resolve(&source)?;
+                    if let Ok(resolved) = path.canonicalize()
+                        && resolved.is_file()
+                        && texo::pdf_import::has_pdf_extension(&resolved)
+                    {
+                        dialog.start_pdf_import(PdfImportJob::start(resolved)?);
+                        return Ok(false);
+                    }
+
                     let plan = ImportPlan::inspect(&path)?;
                     dialog.plan = Some(plan);
                     dialog.review_import();

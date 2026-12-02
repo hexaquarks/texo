@@ -6,6 +6,7 @@ pub mod file_permissions;
 pub mod llm;
 mod page_thumbnail;
 pub mod pdf;
+pub mod pdf_import;
 pub mod preview;
 mod process;
 pub mod resume_tools;

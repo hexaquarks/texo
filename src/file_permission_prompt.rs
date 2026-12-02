@@ -1,6 +1,8 @@
+use std::path::Path;
+
 use ratatui::{
     Frame,
-    crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind},
+    crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind},
     layout::{Constraint, Layout, Margin, Position, Rect},
     widgets::{Block, Paragraph, Wrap},
 };
@@ -42,15 +44,37 @@ impl FilePermissionPrompt {
         self.request.respond(decision);
     }
 
+    fn is_pdf_import(&self) -> bool {
+        let permission = &self.request.permission;
+        permission.operation() == FileOperation::ReadFile
+            && texo::pdf_import::has_pdf_extension(permission.path())
+    }
+
     fn operation_label(&self) -> &'static str {
         match self.request.permission.operation() {
-            FileOperation::ListDirectory => "Search for .tex files",
+            FileOperation::ListDirectory => "Search for resume files",
+            FileOperation::ReadFile if self.is_pdf_import() => "Import .pdf file",
             FileOperation::ReadFile => "Import .tex file",
         }
     }
 
     fn details(&self, width: u16) -> String {
+        let wrap = textwrap::Options::new(usize::from(width.max(1)))
+            .word_splitter(textwrap::WordSplitter::NoHyphenation);
+
+        textwrap::fill(&self.scope_message(), wrap)
+    }
+
+    fn scope_message(&self) -> String {
         let permission = &self.request.permission;
+        if self.is_pdf_import() {
+            return format!(
+                "{:?} in workspace {:?}",
+                path_name(permission.path()),
+                path_name(permission.workspace()),
+            );
+        }
+
         let disclosure = match permission.operation() {
             FileOperation::ListDirectory => {
                 "Matching names and file sizes go to the selected provider."
@@ -59,15 +83,11 @@ impl FilePermissionPrompt {
                 "Imported text may be sent to the selected provider in a later chat request."
             }
         };
-        let message = format!(
+        format!(
             "Path {:?}\nWorkspace {:?}\n{disclosure}",
             permission.path(),
             permission.workspace(),
-        );
-        let wrap = textwrap::Options::new(usize::from(width.max(1)))
-            .word_splitter(textwrap::WordSplitter::NoHyphenation);
-
-        textwrap::fill(&message, wrap)
+        )
     }
 
     pub fn desired_height(&self, width: u16) -> u16 {
@@ -75,30 +95,36 @@ impl FilePermissionPrompt {
         let details = self.details(width);
         let rows = u16::try_from(details.lines().count()).unwrap_or(u16::MAX);
 
-        rows.saturating_add(TITLE_ROWS + choice_rows(width) + hint_rows(width))
+        rows.saturating_add(
+            TITLE_ROWS + choice_rows(width) + hint_rows(width, self.is_pdf_import()),
+        )
     }
 
     pub fn handle(&mut self, event: Event, area: Rect) -> Option<PermissionDecision> {
-        let layout = PromptLayout::new(area);
+        let layout = PromptLayout::new(area, self.is_pdf_import());
         let can_choose = !layout.choices[0].is_empty();
         self.scroll = self.scroll.min(self.max_scroll(layout.details));
 
         match event {
-            Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
-                KeyCode::Esc => return Some(PermissionDecision::Deny),
-                KeyCode::Enter if key.modifiers.is_empty() => {
+            Event::Key(key) if key.kind == KeyEventKind::Press => match (key.code, key.modifiers) {
+                (KeyCode::Esc, _) => return Some(PermissionDecision::Deny),
+                (KeyCode::Enter, KeyModifiers::NONE) => {
                     return Some(if can_choose {
                         CHOICES[self.selection].0
                     } else {
                         PermissionDecision::Deny
                     });
                 }
-                KeyCode::Tab if can_choose => self.selection = (self.selection + 1) % CHOICES.len(),
-                KeyCode::BackTab if can_choose => {
+                (KeyCode::Tab, _) | (KeyCode::Char('n'), KeyModifiers::CONTROL) if can_choose => {
+                    self.selection = (self.selection + 1) % CHOICES.len();
+                }
+                (KeyCode::BackTab, _) | (KeyCode::Char('p'), KeyModifiers::CONTROL)
+                    if can_choose =>
+                {
                     self.selection = (self.selection + CHOICES.len() - 1) % CHOICES.len();
                 }
-                KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
-                KeyCode::Down => self.scroll = self.scroll.saturating_add(1),
+                (KeyCode::Up, _) => self.scroll = self.scroll.saturating_sub(1),
+                (KeyCode::Down, _) => self.scroll = self.scroll.saturating_add(1),
                 _ => {}
             },
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::ScrollUp => {
@@ -132,7 +158,8 @@ impl FilePermissionPrompt {
     }
 
     pub fn draw(&self, frame: &mut Frame, area: Rect, focused: bool) {
-        let layout = PromptLayout::new(area);
+        let compact = self.is_pdf_import();
+        let layout = PromptLayout::new(area, compact);
         frame.render_widget(
             Block::default().style(theme::text().bg(theme::ELEVATED)),
             area,
@@ -143,8 +170,13 @@ impl FilePermissionPrompt {
         );
 
         if layout.choices[0].is_empty() {
+            let message = if compact {
+                "Enlarge chat to allow access."
+            } else {
+                "Enlarge chat to allow access. Esc denies."
+            };
             frame.render_widget(
-                Paragraph::new("Enlarge chat to allow access. Esc denies.")
+                Paragraph::new(message)
                     .style(theme::muted())
                     .wrap(Wrap { trim: true }),
                 layout.details,
@@ -159,13 +191,22 @@ impl FilePermissionPrompt {
             layout.details,
         );
 
+        let draw_choice = if compact {
+            dialog_ui::left_aligned_choice
+        } else {
+            dialog_ui::choice_button
+        };
         for (index, &(_, label)) in CHOICES.iter().enumerate() {
-            dialog_ui::choice_button(
+            draw_choice(
                 frame,
                 layout.choices[index],
                 label,
                 focused && self.selection == index,
             );
+        }
+
+        if layout.hints.is_empty() {
+            return;
         }
 
         let hints = if layout.hints.height > 1 {
@@ -201,10 +242,10 @@ struct PromptLayout {
 }
 
 impl PromptLayout {
-    fn new(area: Rect) -> Self {
+    fn new(area: Rect, compact: bool) -> Self {
         let area = area.inner(CARD_MARGIN);
         let row_count = choice_rows(area.width);
-        let hint_count = hint_rows(area.width);
+        let hint_count = hint_rows(area.width, compact);
         let can_show_choices = area.width >= MIN_CHOICE_WIDTH
             && area.height >= TITLE_ROWS + row_count + hint_count + MIN_DETAILS_ROWS;
         let [title, details, rows, hints] = Layout::vertical([
@@ -253,6 +294,16 @@ fn choice_rows(width: u16) -> u16 {
     }
 }
 
-fn hint_rows(width: u16) -> u16 {
-    if width >= COMPACT_HINTS_WIDTH { 1 } else { 2 }
+fn path_name(path: &Path) -> &std::ffi::OsStr {
+    path.file_name().unwrap_or(path.as_os_str())
+}
+
+fn hint_rows(width: u16, compact: bool) -> u16 {
+    if compact {
+        0
+    } else if width >= COMPACT_HINTS_WIDTH {
+        1
+    } else {
+        2
+    }
 }

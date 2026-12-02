@@ -16,6 +16,7 @@ mod keybindings;
 mod label_dialog;
 mod login;
 mod path_completion;
+mod pdf_import_job;
 mod project_dialog;
 mod projects;
 mod proposal;
@@ -40,6 +41,21 @@ struct Arguments {
 }
 
 fn main() -> anyhow::Result<()> {
+    let mut worker_arguments = std::env::args_os().skip(1);
+    if worker_arguments.next().as_deref() == Some(texo::pdf_import::WORKER_ARGUMENT.as_ref()) {
+        let path = worker_arguments.next().map(PathBuf::from);
+        anyhow::ensure!(
+            worker_arguments.next().is_none(),
+            "Expected at most one PDF path"
+        );
+
+        let output = std::io::stdout().lock();
+        return match path {
+            Some(path) => texo::pdf_import::write_latex_from_path(&path, output),
+            None => texo::pdf_import::write_latex(std::io::stdin().lock(), output),
+        };
+    }
+
     let arguments = Arguments::parse();
     let workspace = workspace::Workspace::resolve(arguments.path.as_deref())?;
     let editor = if workspace.empty {

@@ -191,6 +191,7 @@ pub fn buttons(
         "Cancel",
         focus == ButtonFocus::Cancel,
         ButtonStyle::Secondary,
+        Alignment::Center,
     );
 
     let action_style = if destructive {
@@ -206,11 +207,30 @@ pub fn buttons(
         action,
         focus == ButtonFocus::Action,
         action_style,
+        Alignment::Center,
     );
 }
 
 pub fn choice_button(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
-    button(frame, area, label, focused, ButtonStyle::Secondary);
+    button(
+        frame,
+        area,
+        label,
+        focused,
+        ButtonStyle::Secondary,
+        Alignment::Center,
+    );
+}
+
+pub fn left_aligned_choice(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
+    button(
+        frame,
+        area,
+        label,
+        focused,
+        ButtonStyle::Secondary,
+        Alignment::Left,
+    );
 }
 
 enum ButtonStyle {
@@ -219,7 +239,14 @@ enum ButtonStyle {
     Destructive,
 }
 
-fn button(frame: &mut Frame, area: Rect, label: &str, focused: bool, kind: ButtonStyle) {
+fn button(
+    frame: &mut Frame,
+    area: Rect,
+    label: &str,
+    focused: bool,
+    kind: ButtonStyle,
+    alignment: Alignment,
+) {
     let style = match kind {
         ButtonStyle::Destructive if focused => {
             theme::dialog().bg(theme::ERROR).fg(theme::BACKGROUND)
@@ -233,6 +260,8 @@ fn button(frame: &mut Frame, area: Rect, label: &str, focused: bool, kind: Butto
     };
     let label = if focused {
         format!("› {label}")
+    } else if alignment == Alignment::Left {
+        format!("  {label}")
     } else {
         label.to_owned()
     };
@@ -244,9 +273,7 @@ fn button(frame: &mut Frame, area: Rect, label: &str, focused: bool, kind: Butto
 
     // Use full-cell backgrounds for every button so their visible bounds match.
     frame.render_widget(
-        Paragraph::new(label)
-            .alignment(Alignment::Center)
-            .style(style),
+        Paragraph::new(label).alignment(alignment).style(style),
         area,
     );
 }

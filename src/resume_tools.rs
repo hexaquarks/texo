@@ -543,7 +543,8 @@ fn external_file_definitions() -> [ToolDefinition; 2] {
         ToolDefinition {
             name: "search_resume_files".into(),
             description: concat!(
-                "Find regular .tex files directly in one directory the user names. ",
+                "Find regular .tex and .pdf files directly in one directory the user names. ",
+                "Use an absolute directory path or a home-relative path such as ~/Downloads. ",
                 "Returns a bounded list of names and sizes, without reading files or searching subfolders. ",
                 "Use an empty name_contains to omit the filename filter. ",
                 "Texo asks for permission to list the exact folder outside the workspace. If denied, do not retry.",
@@ -562,10 +563,11 @@ fn external_file_definitions() -> [ToolDefinition; 2] {
         ToolDefinition {
             name: "import_resume_file".into(),
             description: concat!(
-                "Copy one standalone .tex file explicitly selected by the user into a new managed resume. ",
+                "Import one standalone .tex or text-based .pdf file selected by the user into a new managed resume. ",
+                "When given a folder and filename fragment, use search_resume_files to obtain the absolute path. ",
                 "Use the exact absolute path. If multiple files match, ask the user which to import. ",
                 "Texo asks for permission to read a file outside the workspace. If denied, do not retry. ",
-                "Import copies only the selected file and returns project metadata. ",
+                "Texo converts the selected PDF locally to editable LaTeX. Import returns project metadata only. ",
                 "Texo opens and builds the copy for review. A copy imported from outside the workspace can be read ",
                 "on a later user request if the user asks you to work with its text.",
             )
