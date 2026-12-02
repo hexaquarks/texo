@@ -37,6 +37,7 @@ serde_json = { version = "1.0.154", features = ["raw_value"] }
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 tempfile = "3.27.0"
 textwrap = "0.16.4"
+tex-fmt = "0.5.7"
 directories = "6"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

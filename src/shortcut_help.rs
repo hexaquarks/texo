@@ -41,6 +41,7 @@ impl App {
             ("Resumes", "v", "Refresh"),
             ("Document", "b", "Build PDF"),
             ("Document", "w", "Save"),
+            ("Document", "f", "Format LaTeX"),
             ("Document", "e", "Export PDF"),
             ("Document", "p", "Focus PDF preview"),
             ("Document", "o", "Open PDF externally"),

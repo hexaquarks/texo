@@ -68,7 +68,9 @@ impl Operator {
 
 pub(super) enum VimInput {
     Consumed,
+    Edited,
     Insert,
+    History { redo: bool, count: usize },
     Clipboard(ClipboardAction),
     Center,
     Search(bool),
@@ -183,6 +185,15 @@ impl Vim {
             .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL)
         {
             self.cancel_pending(text);
+            if key.code == KeyCode::Char('r')
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT)
+            {
+                return VimInput::History {
+                    redo: true,
+                    count: 1,
+                };
+            }
             self.handle_control_key(key, text);
             return VimInput::Consumed;
         }
@@ -637,8 +648,7 @@ impl Vim {
                 return VimInput::Consumed;
             }
             KeyCode::Char('p' | 'P') => {
-                self.paste_over_lines(selection, code == KeyCode::Char('P'), count, text);
-                return VimInput::Consumed;
+                return self.paste_over_lines(selection, code == KeyCode::Char('P'), count, text);
             }
             KeyCode::Char('V') => {
                 text.cancel_selection();
@@ -692,13 +702,13 @@ impl Vim {
         preserve_register: bool,
         count: usize,
         text: &mut TextArea<'static>,
-    ) {
+    ) -> VimInput {
         let first = selection.anchor.0.min(selection.cursor.0);
         let last = selection.anchor.0.max(selection.cursor.0);
         let old_lines = format!("{}\n", text.lines()[first..=last].join("\n"));
         let contents = text.yank_text().repeat(count);
         if contents.is_empty() {
-            return;
+            return VimInput::Consumed;
         }
         let contents = if self.linewise_register {
             contents.strip_suffix('\n').unwrap_or(&contents)
@@ -728,6 +738,7 @@ impl Vim {
         }
         self.mode = Mode::Normal;
         self.visual_lines = None;
+        VimInput::Edited
     }
 
     fn include_visual_endpoint(text: &mut TextArea<'static>) {
@@ -869,6 +880,9 @@ impl Vim {
                 if self.mode == Mode::Visual {
                     Self::include_visual_endpoint(text);
                 }
+                let replaces_selection = text
+                    .selection_range()
+                    .is_some_and(|(start, end)| start != end);
                 if self.linewise_register && self.mode == Mode::Normal {
                     let row = text.cursor().0;
                     if code == KeyCode::Char('P') {
@@ -902,10 +916,13 @@ impl Vim {
                 }
                 self.mode = Mode::Normal;
                 Self::clamp_normal_cursor(text);
+                if replaces_selection {
+                    return VimInput::Edited;
+                }
             }
             KeyCode::Char('u') => {
                 let count = self.take_count();
-                self.move_history(text, false, count);
+                return VimInput::History { redo: false, count };
             }
             KeyCode::PageUp => text.scroll(Scrolling::PageUp),
             KeyCode::PageDown => text.scroll(Scrolling::PageDown),
@@ -976,9 +993,6 @@ impl Vim {
             KeyCode::Char('u') => text.scroll(Scrolling::HalfPageUp),
             KeyCode::Char('f') => text.scroll(Scrolling::PageDown),
             KeyCode::Char('b') => text.scroll(Scrolling::PageUp),
-            KeyCode::Char('r') => {
-                self.move_history(text, true, 1);
-            }
             _ => {}
         }
         if self.mode == Mode::VisualLine
@@ -991,12 +1005,16 @@ impl Vim {
         }
     }
 
-    fn move_history(&mut self, text: &mut TextArea<'static>, redo: bool, count: usize) {
+    pub(super) fn move_history(
+        &mut self,
+        text: &mut TextArea<'static>,
+        count: usize,
+        mut step: impl FnMut(&mut TextArea<'static>) -> bool,
+    ) {
         text.cancel_selection();
         for _ in 0..count {
             let before = text.lines().to_vec();
-            let changed = if redo { text.redo() } else { text.undo() };
-            if !changed {
+            if !step(text) {
                 break;
             }
             // Native history stores the selection endpoint. Vim places the cursor at

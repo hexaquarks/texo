@@ -63,6 +63,7 @@ struct App {
     shortcut_scroll: usize,
     shortcut_query: String,
     shortcut_searching: bool,
+    repaint_terminal: bool,
 }
 
 pub fn run(
@@ -132,6 +133,7 @@ impl App {
             shortcut_scroll: 0,
             shortcut_query: String::new(),
             shortcut_searching: false,
+            repaint_terminal: false,
         })
     }
 

@@ -55,6 +55,34 @@ fn browsing_and_paste_leave_working_copy_cursor_and_undo_intact() -> anyhow::Res
 }
 
 #[test]
+fn latex_format_and_indentation_leave_the_historical_view_and_working_copy_intact()
+-> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let source = "\\begin{itemize}\n\\item Working copy\n\\end{itemize}\n";
+    app.session.editor.replace_source(source);
+    let caret = app.session.editor.text.cursor();
+    app.open_history();
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    let historical = app.session.history.view.as_mut().unwrap();
+    historical.job = None;
+    let revision = historical.revision.source.clone();
+    app.focus = Focus::Editor;
+
+    let prefix = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.handle_event(prefix, SCREEN);
+    press(&mut app, KeyCode::Char('f'));
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Enter);
+
+    assert!(app.session.status.contains("Working copy"));
+    assert_eq!(app.session.history.view.unwrap().revision.source, revision);
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+    Ok(())
+}
+
+#[test]
 fn restore_recovers_unsaved_work_and_refuses_pending_proposals_or_history_failure()
 -> anyhow::Result<()> {
     let (directory, mut app) = application()?;
@@ -110,10 +138,10 @@ fn restore_recovers_unsaved_work_and_refuses_pending_proposals_or_history_failur
 fn save_during_review_records_only_live_text_and_accepted_edits_wait_for_save() -> anyhow::Result<()>
 {
     let (_directory, mut app) = application()?;
-    app.session.editor.text.insert_str("Manual ");
-    let before = app.session.editor.source();
+    let before = "\\begin{itemize}\n\\item Manual edit\n\\end{itemize}\n";
+    app.session.editor.replace_source(before);
     let edit = ProposedEdit {
-        source_before: before.clone(),
+        source_before: before.into(),
         source_after: "Accepted later".into(),
     };
     app.session.proposal_review = Some(ProposalReview::new(&edit));

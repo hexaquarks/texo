@@ -177,6 +177,7 @@ impl Vim {
             Self::jump(text, DataCursor(cursor.0, cursor.1 + count));
             text.insert_str(character.to_string().repeat(count));
             Self::jump(text, DataCursor(cursor.0, cursor.1 + count - 1));
+            return VimInput::Edited;
         }
         VimInput::Consumed
     }
