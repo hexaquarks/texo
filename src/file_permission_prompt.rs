@@ -69,7 +69,7 @@ impl FilePermissionPrompt {
         let permission = &self.request.permission;
         if self.is_pdf_import() {
             return format!(
-                "File {:?}\nWorkspace {:?}",
+                "{:?} in workspace {:?}",
                 path_name(permission.path()),
                 path_name(permission.workspace()),
             );
@@ -170,8 +170,13 @@ impl FilePermissionPrompt {
         );
 
         if layout.choices[0].is_empty() {
+            let message = if compact {
+                "Enlarge chat to allow access."
+            } else {
+                "Enlarge chat to allow access. Esc denies."
+            };
             frame.render_widget(
-                Paragraph::new("Enlarge chat to allow access. Esc denies.")
+                Paragraph::new(message)
                     .style(theme::muted())
                     .wrap(Wrap { trim: true }),
                 layout.details,
@@ -186,8 +191,13 @@ impl FilePermissionPrompt {
             layout.details,
         );
 
+        let draw_choice = if compact {
+            dialog_ui::left_aligned_choice
+        } else {
+            dialog_ui::choice_button
+        };
         for (index, &(_, label)) in CHOICES.iter().enumerate() {
-            dialog_ui::choice_button(
+            draw_choice(
                 frame,
                 layout.choices[index],
                 label,
@@ -195,9 +205,11 @@ impl FilePermissionPrompt {
             );
         }
 
-        let hints = if compact {
-            vec![theme::shortcuts(&[("Enter", "choose"), ("Esc", "deny")])]
-        } else if layout.hints.height > 1 {
+        if layout.hints.is_empty() {
+            return;
+        }
+
+        let hints = if layout.hints.height > 1 {
             let mut navigation = theme::shortcuts(&[("Tab", "move")]);
             if max_scroll > 0 {
                 navigation.push_span("  ");
@@ -287,7 +299,9 @@ fn path_name(path: &Path) -> &std::ffi::OsStr {
 }
 
 fn hint_rows(width: u16, compact: bool) -> u16 {
-    if compact || width >= COMPACT_HINTS_WIDTH {
+    if compact {
+        0
+    } else if width >= COMPACT_HINTS_WIDTH {
         1
     } else {
         2

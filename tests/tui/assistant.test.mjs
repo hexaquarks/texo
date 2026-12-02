@@ -582,10 +582,14 @@ test('the agent finds an uppercase PDF in Downloads and imports it after file ap
         await terminal.getByText('Search for resume files').expect();
         await terminal.press('Tab', 'Enter');
         await terminal.getByText('Import .pdf file').expect();
-        await terminal.getByText('Avery Morgan.PDF').expect();
-        await terminal.getByText('Workspace "resumes"').expect();
+        await terminal.getByText('"Avery Morgan.PDF" in workspace "resumes"').expect();
+        const deny = await terminal.getByText('Deny').location();
+        const allow = await terminal.getByText('Allow once').location();
+        assert.equal(deny.start.column, allow.start.column);
         await terminal.getByText('Path "/private').expect({ not: true });
         await terminal.getByText('Tab').expect({ not: true });
+        await terminal.getByText('Enter').expect({ not: true });
+        await terminal.getByText('Esc').expect({ not: true });
         await terminal.getByText('selected provider').expect({ not: true });
         await terminal.screenshot(join(ARTIFACTS, 'assistant-pdf-import-approval.png'));
         await terminal.press('Ctrl+n', 'Ctrl+n', 'Ctrl+p', 'Enter');
