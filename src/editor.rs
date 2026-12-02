@@ -312,6 +312,11 @@ impl Editor {
         if let Some(vim) = &mut self.vim {
             match vim.handle_key(key, &mut self.text) {
                 VimInput::Consumed => return false,
+                VimInput::Edited => {
+                    // Replacements can record native edits even when the bytes match.
+                    self.grouped_edits.discard_redo();
+                    return false;
+                }
                 VimInput::Center => {
                     self.center_cursor();
                     return false;
@@ -479,6 +484,7 @@ impl Editor {
             (KeyCode::Tab, KeyModifiers::NONE) if self.has_selected_text() => {
                 self.shift_indentation(Indentation::Increase);
             }
+            (KeyCode::Tab, KeyModifiers::NONE) => self.insert_tab_at_caret(),
             _ => {
                 if self.text.input(key) {
                     self.grouped_edits.discard_redo();
@@ -486,6 +492,19 @@ impl Editor {
             }
         }
         false
+    }
+
+    fn insert_tab_at_caret(&mut self) {
+        let caret = self.text.cursor();
+        let line = &self.text.lines()[caret.0];
+        if column_before_line_ending(line, caret.1) != caret.1 {
+            self.text.cancel_selection();
+            self.text.move_cursor(CursorMove::Back);
+        }
+
+        if self.text.insert_tab() {
+            self.grouped_edits.discard_redo();
+        }
     }
 
     fn has_selected_text(&self) -> bool {
@@ -1301,6 +1320,53 @@ mod tests {
             editor.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
             assert_eq!(editor.source(), "李  one");
             assert_eq!(editor.text.cursor(), (0, 3));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plain_tab_at_end_preserves_crlf_in_standard_and_vim_insert() -> Result<()> {
+        for mode in [EditingMode::Standard, EditingMode::Vim] {
+            let source = "one\r\nnext\r\n";
+            let mut editor = Editor::from_source("unused.tex".into(), Some(source.into()))?;
+            editor.apply_preferences(EditorPreferences {
+                mode,
+                ..EditorPreferences::default()
+            });
+            if mode == EditingMode::Vim {
+                editor.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+            }
+
+            editor.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+            editor.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            assert_eq!(editor.source(), "one \r\nnext\r\n");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn vim_replacing_text_with_itself_discards_formatting_redo() -> Result<()> {
+        let source = "First\n\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+
+        for (commands, register) in [("rF", ""), ("vp", "F"), ("VP", "First")] {
+            let mut editor = Editor::from_source("unused.tex".into(), Some(source.into()))?;
+            editor.apply_preferences(EditorPreferences {
+                mode: EditingMode::Vim,
+                ..EditorPreferences::default()
+            });
+            editor.text.set_yank_text(register);
+
+            assert!(editor.format_latex()?);
+            editor.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+            assert_eq!(editor.source(), source);
+
+            for character in "gg0".chars().chain(commands.chars()) {
+                editor.handle_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+            }
+            assert_eq!(editor.source(), source, "{commands}");
+
+            editor.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+            assert_eq!(editor.source(), source, "{commands} must clear redo");
         }
         Ok(())
     }

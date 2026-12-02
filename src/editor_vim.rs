@@ -68,6 +68,7 @@ impl Operator {
 
 pub(super) enum VimInput {
     Consumed,
+    Edited,
     Insert,
     History { redo: bool, count: usize },
     Clipboard(ClipboardAction),
@@ -647,8 +648,7 @@ impl Vim {
                 return VimInput::Consumed;
             }
             KeyCode::Char('p' | 'P') => {
-                self.paste_over_lines(selection, code == KeyCode::Char('P'), count, text);
-                return VimInput::Consumed;
+                return self.paste_over_lines(selection, code == KeyCode::Char('P'), count, text);
             }
             KeyCode::Char('V') => {
                 text.cancel_selection();
@@ -702,13 +702,13 @@ impl Vim {
         preserve_register: bool,
         count: usize,
         text: &mut TextArea<'static>,
-    ) {
+    ) -> VimInput {
         let first = selection.anchor.0.min(selection.cursor.0);
         let last = selection.anchor.0.max(selection.cursor.0);
         let old_lines = format!("{}\n", text.lines()[first..=last].join("\n"));
         let contents = text.yank_text().repeat(count);
         if contents.is_empty() {
-            return;
+            return VimInput::Consumed;
         }
         let contents = if self.linewise_register {
             contents.strip_suffix('\n').unwrap_or(&contents)
@@ -738,6 +738,7 @@ impl Vim {
         }
         self.mode = Mode::Normal;
         self.visual_lines = None;
+        VimInput::Edited
     }
 
     fn include_visual_endpoint(text: &mut TextArea<'static>) {
@@ -879,6 +880,9 @@ impl Vim {
                 if self.mode == Mode::Visual {
                     Self::include_visual_endpoint(text);
                 }
+                let replaces_selection = text
+                    .selection_range()
+                    .is_some_and(|(start, end)| start != end);
                 if self.linewise_register && self.mode == Mode::Normal {
                     let row = text.cursor().0;
                     if code == KeyCode::Char('P') {
@@ -912,6 +916,9 @@ impl Vim {
                 }
                 self.mode = Mode::Normal;
                 Self::clamp_normal_cursor(text);
+                if replaces_selection {
+                    return VimInput::Edited;
+                }
             }
             KeyCode::Char('u') => {
                 let count = self.take_count();
