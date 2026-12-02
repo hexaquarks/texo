@@ -39,8 +39,10 @@ jobs:
 
       - name: Prepare offline LaTeX resources
         run: |
-          tectonic --outdir "$RUNNER_TEMP" tests/fixtures/two-pages.tex
-          tectonic --outdir "$RUNNER_TEMP" tests/fixtures/resume.tex
+          # The sandboxed formatting test renders every shipped template using only cached files.
+          for document in tests/fixtures/two-pages.tex tests/fixtures/resume.tex assets/resume-templates/*.tex; do
+            tectonic --untrusted --outdir "$RUNNER_TEMP" "$document"
+          done
 
       - name: Check formatting
         run: cargo fmt --check
