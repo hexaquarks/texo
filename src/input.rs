@@ -799,31 +799,59 @@ impl App {
             {
                 self.open_project_dialog(Action::RecoverSource)
             }
-            KeyCode::Char('s') => match self.session.editor.save() {
-                Ok(warning) => {
-                    self.session.status = warning.unwrap_or_else(|| {
-                        let filename = self
-                            .session
-                            .editor
-                            .path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy();
-
-                        format!("{filename} · Saved")
-                    });
-
-                    self.refresh_projects();
-                    self.refresh_history();
-                    self.projects.select_path(&self.session.editor.path);
-                }
-                Err(error) => self.handle_save_error(error),
-            },
+            KeyCode::Char('s') => self.save_working_copy(),
             _ if self.focus == Focus::Assistant => {
                 self.session.assistant.input.input(key);
             }
             _ => {}
         }
+    }
+
+    fn save_working_copy(&mut self) {
+        let editor = &mut self.session.editor;
+        let mut formatting_notice = None;
+        let candidate = if self.session.proposal_review.is_none() {
+            match editor.formatted_source() {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    // A caught formatter panic may have written to the terminal.
+                    self.repaint_terminal = true;
+                    formatting_notice = Some(format!("Saved. Formatting skipped. {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let saved = match candidate {
+            Some(source) => editor.save_formatted_source(source),
+            None => editor.save(),
+        };
+        let warning = match saved {
+            Ok(warning) => warning,
+            Err(error) => {
+                self.handle_save_error(error);
+                return;
+            }
+        };
+
+        self.session.status = match (formatting_notice, warning) {
+            (Some(notice), Some(warning)) => format!("{notice} {warning}"),
+            (Some(notice), None) | (None, Some(notice)) => notice,
+            (None, None) => {
+                let filename = editor
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                format!("{filename} · Saved")
+            }
+        };
+
+        self.refresh_projects();
+        self.refresh_history();
+        self.projects.select_path(&self.session.editor.path);
     }
 
     pub(super) fn handle_alt_key(&mut self, key: KeyEvent) {

@@ -14,6 +14,109 @@ fn latex_format_shortcut(app: &mut App, area: Rect) {
 }
 
 #[test]
+fn latex_save_shortcuts_format_the_buffer_and_disk_as_one_undoable_edit() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+    let formatted = "\\begin{itemize}\n    \\item Text\n\\end{itemize}\n";
+    let control_save = [KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)];
+    let prefix_save = [
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE),
+    ];
+
+    for shortcut in [control_save.as_slice(), prefix_save.as_slice()] {
+        let (_directory, mut app) = application()?;
+        app.session.editor.replace_source(source);
+        let path = app.session.editor.path.clone();
+
+        for &key in shortcut {
+            app.handle_event(Event::Key(key), area);
+        }
+
+        assert_eq!(app.session.editor.source(), formatted);
+        assert_eq!(std::fs::read_to_string(&path)?, formatted);
+        assert!(!app.session.editor.is_modified());
+        let revisions = crate::history::revisions(&path)?;
+        assert_eq!(revisions.len(), 2);
+        assert_eq!(revisions[1].source, formatted);
+
+        let undo = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        app.handle_event(Event::Key(undo), area);
+        assert_eq!(app.session.editor.source(), source);
+        assert_eq!(std::fs::read_to_string(path)?, formatted);
+        assert!(app.session.editor.is_modified());
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_save_formats_an_already_saved_document_on_explicit_request() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+    let formatted = "\\begin{itemize}\n    \\item Text\n\\end{itemize}\n";
+    let path = app.session.editor.path.clone();
+    std::fs::write(&path, source)?;
+    app.session.editor = Editor::open(path.clone())?;
+    assert!(!app.session.editor.is_modified());
+
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.handle_event(Event::Key(save), area);
+
+    assert_eq!(std::fs::read_to_string(&path)?, formatted);
+    assert_eq!(app.session.editor.source(), formatted);
+    app.session.editor.text.move_cursor(CursorMove::Jump(1, 3));
+    let caret = app.session.editor.text.cursor();
+    let revision_count = crate::history::revisions(&path)?.len();
+
+    app.handle_event(Event::Key(save), area);
+    assert_eq!(crate::history::revisions(&path)?.len(), revision_count);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+    Ok(())
+}
+
+#[test]
+fn latex_save_reports_skipped_formatting_and_preserves_literal_text() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{verbatim}\n\tliteral text  \n\\end{verbatim}\n";
+    app.session.editor.replace_source(source);
+    app.session.editor.text.move_cursor(CursorMove::Jump(1, 2));
+    let caret = app.session.editor.text.cursor();
+
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.handle_event(Event::Key(save), area);
+
+    assert_eq!(std::fs::read_to_string(&app.session.editor.path)?, source);
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+    assert!(app.session.status.contains("Formatting skipped"));
+    assert!(app.session.status.contains("literal"));
+    Ok(())
+}
+
+#[test]
+fn latex_save_conflict_leaves_the_original_draft_and_caret_intact() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = "\\begin{itemize}\n\\item Text\n\\end{itemize}\n";
+    app.session.editor.replace_source(source);
+    app.session.editor.text.move_cursor(CursorMove::Jump(1, 2));
+    let caret = app.session.editor.text.cursor();
+    let path = app.session.editor.path.clone();
+    std::fs::write(&path, "External edit")?;
+
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.handle_event(Event::Key(save), area);
+
+    assert!(app.save_conflict.is_some());
+    assert_eq!(std::fs::read_to_string(path)?, "External edit");
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.editor.text.cursor(), caret);
+    Ok(())
+}
+
+#[test]
 fn latex_format_shortcut_is_discoverable_and_edits_only_the_focused_working_copy()
 -> anyhow::Result<()> {
     let (_directory, mut app) = application()?;

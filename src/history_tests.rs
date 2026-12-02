@@ -138,10 +138,10 @@ fn restore_recovers_unsaved_work_and_refuses_pending_proposals_or_history_failur
 fn save_during_review_records_only_live_text_and_accepted_edits_wait_for_save() -> anyhow::Result<()>
 {
     let (_directory, mut app) = application()?;
-    app.session.editor.text.insert_str("Manual ");
-    let before = app.session.editor.source();
+    let before = "\\begin{itemize}\n\\item Manual edit\n\\end{itemize}\n";
+    app.session.editor.replace_source(before);
     let edit = ProposedEdit {
-        source_before: before.clone(),
+        source_before: before.into(),
         source_after: "Accepted later".into(),
     };
     app.session.proposal_review = Some(ProposalReview::new(&edit));

@@ -820,12 +820,21 @@ impl Editor {
     }
 
     pub fn format_latex(&mut self) -> Result<bool> {
+        let Some(formatted) = self.formatted_source()? else {
+            return Ok(false);
+        };
+
+        self.apply_formatted_source(&formatted);
+        Ok(true)
+    }
+
+    pub fn formatted_source(&self) -> Result<Option<String>> {
         let source = self.source();
         let formatted = format::format(&source, &self.path, TAB_WIDTH)?;
-        if formatted == source {
-            return Ok(false);
-        }
+        Ok((formatted != source).then_some(formatted))
+    }
 
+    fn apply_formatted_source(&mut self, formatted: &str) {
         let caret = self.text.cursor();
         self.cancel_pending_commands();
         self.repeat = Repeat::default();
@@ -841,7 +850,6 @@ impl Editor {
         let mut next = new_text_area(formatted.split('\n').map(String::from).collect());
         move_to(&mut next, caret);
         self.grouped_edits.replace(&mut self.text, next);
-        Ok(true)
     }
 
     pub fn disk_state(&self) -> Result<DiskState> {
@@ -891,15 +899,27 @@ impl Editor {
 
     pub fn save(&mut self) -> Result<Option<String>> {
         let source = self.source();
-        let warning = crate::history::save(
-            &self.path,
-            self.saved_source.as_deref(),
-            &source,
-            crate::history::RevisionKind::Save,
-            None,
-        )?;
+        let warning = self.write_source(&source)?;
         self.saved_source = Some(source);
         Ok(warning)
+    }
+
+    pub fn save_formatted_source(&mut self, source: String) -> Result<Option<String>> {
+        // Keep the original draft and caret if a conflict or write error prevents saving.
+        let warning = self.write_source(&source)?;
+        self.apply_formatted_source(&source);
+        self.saved_source = Some(source);
+        Ok(warning)
+    }
+
+    fn write_source(&self, source: &str) -> Result<Option<String>> {
+        crate::history::save(
+            &self.path,
+            self.saved_source.as_deref(),
+            source,
+            crate::history::RevisionKind::Save,
+            None,
+        )
     }
 
     pub fn restore_revision(

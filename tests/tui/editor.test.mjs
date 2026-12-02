@@ -4,6 +4,20 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ARTIFACTS, createResume, documentPath, paste, prefix, withTexo } from './helpers.mjs';
 
+const FORMATTING_ITEM = '\\item Maintained build tooling.';
+const FORMATTING_SOURCE = [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section*{Jordan Lee}',
+    '\\begin{itemize}',
+    FORMATTING_ITEM,
+    '\\item Published release notes.',
+    '\\end{itemize}',
+    '\\end{document}',
+    '',
+].join('\n');
+const FORMATTED_SOURCE = FORMATTING_SOURCE.replaceAll('\n\\item', '\n    \\item');
+
 async function savedSource(terminal, workspace) {
     await prefix(terminal, 'w');
     await terminal.getByText(' · Saved').expect();
@@ -23,22 +37,14 @@ async function enableVim(terminal) {
 test('LaTeX formatting and indentation work through the terminal shortcuts', async () => {
     await withTexo('latex-formatting', async ({ terminal, workspace }) => {
         await createResume(terminal, 'Formatting demo');
-        const source = [
-            '\\documentclass{article}',
-            '\\begin{document}',
-            '\\section*{Jordan Lee}',
-            '\\begin{itemize}',
-            '\\item Maintained build tooling.',
-            '\\item Published release notes.',
-            '\\end{itemize}',
-            '\\end{document}',
-            '',
-        ].join('\n');
-        const formatted = source.replaceAll('\n\\item', '\n    \\item');
+        const path = await documentPath(workspace);
+        const original = await readFile(path, 'utf8');
+        const unindentedItem = terminal.getByText(`5 ${FORMATTING_ITEM}`, { whitespace: 'exact' });
+        const indentedItem = terminal.getByText(`5     ${FORMATTING_ITEM}`, { whitespace: 'exact' });
+
         await terminal.press('Ctrl+a');
-        await paste(terminal, source);
+        await paste(terminal, FORMATTING_SOURCE);
         await terminal.getByText('unsaved').expect();
-        assert.equal(await savedSource(terminal, workspace), source);
         await terminal.getByText('PDF outdated').expect();
         await prefix(terminal, 'b');
         await terminal.getByText('PDF current').expect();
@@ -57,32 +63,54 @@ test('LaTeX formatting and indentation work through the terminal shortcuts', asy
         await prefix(terminal, 'f');
         await terminal.getByText('Formatted LaTeX.').expect();
         await terminal.screenshot(join(ARTIFACTS, 'latex-after.png'));
-        const path = await documentPath(workspace);
-        assert.equal(await readFile(path, 'utf8'), source);
+        assert.equal(await readFile(path, 'utf8'), original);
 
         await terminal.press('Ctrl+z');
-        await terminal.getByText('unsaved').expect({ not: true });
+        await unindentedItem.expect();
         await terminal.press('Ctrl+y');
-        await terminal.getByText('unsaved').expect();
-        assert.equal(await savedSource(terminal, workspace), formatted);
+        await indentedItem.expect();
+        assert.equal(await savedSource(terminal, workspace), FORMATTED_SOURCE);
 
         await terminal.press('Ctrl+Home', 'Down', 'Down', 'Down', 'Down');
         await terminal.press('Shift+Down', 'Shift+Down', 'Shift+Tab');
-        await terminal.getByText('unsaved').expect();
-        assert.equal(await savedSource(terminal, workspace), source);
+        await unindentedItem.expect();
         await terminal.press('Tab');
-        await terminal.getByText('unsaved').expect();
-        assert.equal(await savedSource(terminal, workspace), formatted);
+        await indentedItem.expect();
 
         await terminal.press('Ctrl+Home', 'Down', 'Down', 'Down', 'Down', 'End', 'Enter');
         await paste(terminal, '% Indentation carried forward.');
-        await terminal.getByText('unsaved').expect();
-        const continued = formatted.replace(
-            'tooling.\n',
-            'tooling.\n    % Indentation carried forward.\n',
-        );
-        assert.equal(await savedSource(terminal, workspace), continued);
+        await terminal.getByText('6     % Indentation carried forward.', { whitespace: 'exact' }).expect();
         await terminal.screenshot(join(ARTIFACTS, 'latex-enter.png'));
+    }, { env: { NO_COLOR: '' } });
+});
+
+test('save shortcuts format LaTeX and write the formatted source', async () => {
+    await withTexo('latex-format-on-save', async ({ terminal, workspace }) => {
+        await createResume(terminal, 'Format on save');
+        const path = await documentPath(workspace);
+        const unindentedItem = terminal.getByText(`5 ${FORMATTING_ITEM}`, { whitespace: 'exact' });
+        const indentedItem = terminal.getByText(`5     ${FORMATTING_ITEM}`, { whitespace: 'exact' });
+
+        await terminal.press('Ctrl+a');
+        await paste(terminal, FORMATTING_SOURCE);
+        await unindentedItem.expect();
+        await terminal.getByText('unsaved').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'latex-save-before.png'));
+
+        await terminal.press('Ctrl+s');
+        await indentedItem.expect();
+        await terminal.getByText('unsaved').expect({ not: true });
+        assert.equal(await readFile(path, 'utf8'), FORMATTED_SOURCE);
+        await terminal.screenshot(join(ARTIFACTS, 'latex-save-after.png'));
+
+        await terminal.press('Ctrl+z');
+        await unindentedItem.expect();
+        await terminal.getByText('unsaved').expect();
+        assert.equal(await readFile(path, 'utf8'), FORMATTED_SOURCE);
+
+        await enableVim(terminal);
+        assert.equal(await savedSource(terminal, workspace), FORMATTED_SOURCE);
+        await indentedItem.expect();
     }, { env: { NO_COLOR: '' } });
 });
 
