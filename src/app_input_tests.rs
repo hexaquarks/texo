@@ -96,6 +96,111 @@ fn latex_save_reports_skipped_formatting_and_preserves_literal_text() -> anyhow:
 }
 
 #[test]
+fn latex_save_protects_literal_environments_after_a_skip_directive() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+    for environment in ["verbatim", "alltt"] {
+        let (_directory, mut app) = application()?;
+        let source = format!(
+            "\\begin{{{environment}}} % tex-fmt: skip\n        literal text  \n\\end{{{environment}}}\n"
+        );
+        app.session.editor.replace_source(&source);
+
+        app.handle_event(Event::Key(save), area);
+
+        assert_eq!(std::fs::read_to_string(&app.session.editor.path)?, source);
+        assert_eq!(app.session.editor.source(), source);
+        assert!(app.session.status.contains("Formatting skipped"));
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_save_protects_literal_environments_opened_across_lines() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+    for opener in ["\\begin\n{verbatim}", "\\begin% comment\n{verbatim}"] {
+        let (_directory, mut app) = application()?;
+        let source = format!("{opener}\n        literal text  \n\\end{{verbatim}}\n");
+        app.session.editor.replace_source(&source);
+
+        app.handle_event(Event::Key(save), area);
+
+        assert_eq!(std::fs::read_to_string(&app.session.editor.path)?, source);
+        assert_eq!(app.session.editor.source(), source);
+        assert!(app.session.status.contains("Formatting skipped"));
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_save_protects_a_directive_on_the_literal_closing_line() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = concat!(
+        "\\begin{verbatim}\n",
+        "literal body\n",
+        "\\end{verbatim} % tex-fmt: off\n",
+        "%\tignored text  \n",
+        "% tex-fmt: on\n",
+    );
+    app.session.editor.replace_source(source);
+
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.handle_event(Event::Key(save), area);
+
+    assert_eq!(std::fs::read_to_string(&app.session.editor.path)?, source);
+    assert!(app.session.status.contains("Formatting skipped"));
+    Ok(())
+}
+
+#[test]
+fn latex_save_preserves_generated_file_contents() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+    for environment in ["filecontents", "filecontents*"] {
+        let (_directory, mut app) = application()?;
+        let source = format!(
+            "\\begin{{{environment}}}{{example.txt}}\n      generated data\n\\end{{{environment}}}\n"
+        );
+        app.session.editor.replace_source(&source);
+
+        app.handle_event(Event::Key(save), area);
+
+        assert_eq!(std::fs::read_to_string(&app.session.editor.path)?, source);
+        assert!(app.session.status.contains("Formatting skipped"));
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_save_preserves_inline_adjacency_while_formatting_other_lines() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let source = concat!(
+        "\\documentclass{article}\n",
+        "\\begin{document}\n",
+        "Before\\begin{math}x\\end{math}After\n",
+        "\\begin{itemize}\n",
+        "\\item Text\n",
+        "\\end{itemize}\n",
+        "\\end{document}\n",
+    );
+    let expected = source.replace("\n\\item Text", "\n    \\item Text");
+    app.session.editor.replace_source(source);
+
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.handle_event(Event::Key(save), area);
+
+    assert_eq!(std::fs::read_to_string(&app.session.editor.path)?, expected);
+    assert_eq!(app.session.editor.source(), expected);
+    Ok(())
+}
+
+#[test]
 fn latex_save_conflict_leaves_the_original_draft_and_caret_intact() -> anyhow::Result<()> {
     let (_directory, mut app) = application()?;
     let area = Rect::new(0, 0, 120, 35);

@@ -1,6 +1,6 @@
 use std::{panic, path::Path, sync::LazyLock};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use regex::Regex;
 use tex_fmt::{args::Args, format::format_file};
 
@@ -8,13 +8,15 @@ use tex_fmt::{args::Args, format::format_file};
 // the starred forms and in the variants provided by fancyvrb and alltt.
 static LITERAL_ENVIRONMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"\\begin[ \t]*\{(",
+        r"\\begin[ \t]*(?:(?:%[^\n]*)?\n[ \t]*)*\{(",
         r"verbatim\*?|Verbatim|BVerbatim|LVerbatim|SaveVerbatim|VerbatimOut|",
-        r"lstlisting|minted|comment|alltt",
+        r"lstlisting|minted|comment|alltt|filecontents\*?",
         r")\}",
     ))
     .expect("literal environment pattern")
 });
+static NON_WHITESPACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\S+").expect("non-whitespace pattern"));
 const INLINE_LITERALS: [&str; 4] = ["\\verb", "\\Verb", "\\lstinline", "\\mintinline"];
 const FORMAT_DIRECTIVE: &str = "% tex-fmt: ";
 
@@ -57,15 +59,53 @@ pub(super) fn format(source: &str, path: &Path, tabsize: u8) -> Result<String> {
         formatted.pop();
     }
 
-    // tex-fmt cleans whitespace globally before it notices literal and ignored lines.
-    ensure!(
-        protected_text(source) == protected_text(&formatted),
-        "Formatting would change literal or ignored LaTeX text."
-    );
+    if formatted != source {
+        // A split opener is valid TeX, but the formatter's line scanner can miss it.
+        // Refuse changes when the literal block cannot be compared line by line.
+        let has_split_literal = LITERAL_ENVIRONMENT
+            .find_iter(source)
+            .any(|opener| opener.as_str().contains('\n'));
+        ensure!(
+            !has_split_literal && protected_text(source) == protected_text(&formatted),
+            "Formatting would change literal or ignored LaTeX text."
+        );
+        formatted = preserve_inline_adjacency(source, &formatted)?;
+    }
     if crlf {
         formatted = formatted.replace('\n', "\r\n");
     }
     Ok(formatted)
+}
+
+fn preserve_inline_adjacency(source: &str, formatted: &str) -> Result<String> {
+    const CHANGED_CONTENT: &str = "Formatting would change LaTeX tokens.";
+
+    let mut original_words = source.split_whitespace();
+    let mut remainder = "";
+    let mut previous_end = 0;
+    let mut output = String::with_capacity(formatted.len());
+
+    // tex-fmt can split adjacent commands even with wrapping disabled. Keep its
+    // whitespace between existing words, and rejoin pieces of an original word.
+    for word in NON_WHITESPACE.find_iter(formatted) {
+        if remainder.is_empty() {
+            remainder = original_words.next().context(CHANGED_CONTENT)?;
+            output.push_str(&formatted[previous_end..word.start()]);
+        }
+
+        remainder = remainder
+            .strip_prefix(word.as_str())
+            .context(CHANGED_CONTENT)?;
+        output.push_str(word.as_str());
+        previous_end = word.end();
+    }
+
+    ensure!(
+        remainder.is_empty() && original_words.next().is_none(),
+        CHANGED_CONTENT
+    );
+    output.push_str(&formatted[previous_end..]);
+    Ok(output)
 }
 
 fn protected_text(source: &str) -> Vec<&str> {
@@ -74,6 +114,18 @@ fn protected_text(source: &str) -> Vec<&str> {
     let mut ignored = false;
 
     for line in source.split_inclusive('\n') {
+        // tex-fmt reads directives even on literal lines, including the closing line.
+        let directive = line
+            .trim_end()
+            .rsplit_once(FORMAT_DIRECTIVE)
+            .map(|(_, directive)| directive);
+        let protected_by_directive = ignored || matches!(directive, Some("off" | "on" | "skip"));
+        match directive {
+            Some("off") => ignored = true,
+            Some("on") => ignored = false,
+            _ => {}
+        }
+
         if let Some(end) = &literal_end {
             protected.push(line);
             if line.contains(end) {
@@ -91,25 +143,7 @@ fn protected_text(source: &str) -> Vec<&str> {
         let comment = comment_start(line);
         let definite_comment =
             comment.filter(|&index| inline_literal.is_none_or(|start| index < start));
-        // tex-fmt recognizes directives at the end of the line, including after an inline literal.
-        let directive = line
-            .trim_end()
-            .rsplit_once(FORMAT_DIRECTIVE)
-            .map(|(_, directive)| directive);
-        match directive {
-            Some("off") => ignored = true,
-            Some("on") => {
-                protected.push(line);
-                ignored = false;
-                continue;
-            }
-            _ => {}
-        }
-        if ignored || directive == Some("skip") {
-            protected.push(line);
-            continue;
-        }
-
+        // A directive on the opening line also needs to protect the literal body.
         let code = &line[..definite_comment.unwrap_or(line.len())];
         if let Some(environment) = LITERAL_ENVIRONMENT.captures(code) {
             protected.push(line);
@@ -118,6 +152,8 @@ fn protected_text(source: &str) -> Vec<&str> {
             if !line[begin.end()..].contains(&end) {
                 literal_end = Some(end);
             }
+        } else if protected_by_directive {
+            protected.push(line);
         } else if definite_comment.is_none()
             && let Some(first_protected) = inline_literal
         {
