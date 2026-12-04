@@ -21,11 +21,6 @@ impl App {
             return;
         }
 
-        if command == "/context" {
-            self.show_chat_context();
-            return;
-        }
-
         if self.session.history.view.is_some() && command != "/new" {
             self.session.status = "Return to Working copy to ask AI for changes.".into();
             return;
@@ -59,33 +54,6 @@ impl App {
             Ok(()) => self.session.status.clear(),
             Err(error) => self.session.status = error.to_string(),
         }
-    }
-
-    fn show_chat_context(&mut self) {
-        let source = self.assistant_source();
-        let path = &self.session.editor.path;
-        let filename = path.file_name().unwrap_or_default().to_string_lossy();
-        let (resume, source_kind) = if self.session.empty_workspace {
-            ("None", None)
-        } else {
-            let name = self
-                .projects
-                .project_for(path)
-                .map(|project| project.manifest.name.as_str())
-                .unwrap_or(&filename);
-            let source_kind = if self.session.proposal_review.is_some() {
-                "Pending proposal"
-            } else {
-                "Working copy"
-            };
-
-            (name, Some(source_kind))
-        };
-
-        self.session
-            .assistant
-            .show_context(resume, source_kind, &source, path);
-        self.session.status.clear();
     }
 
     pub(super) fn assistant_workspace(&self) -> anyhow::Result<WorkspaceDocuments> {

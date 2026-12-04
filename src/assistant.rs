@@ -15,18 +15,17 @@ use texo::{
 };
 
 use crate::{
-    assistant_job::{AssistantJob, ConversationMessage, MAX_CONTEXT_BYTES, request_context},
+    assistant_job::{AssistantJob, ConversationMessage},
     file_permission_prompt::FilePermissionPrompt,
 };
 
 const SCROLL_LINES: usize = 3;
-const CHAT_COMMANDS: [(&str, &str); 7] = [
+const CHAT_COMMANDS: [(&str, &str); 6] = [
     ("/settings", "Configure the resume folder"),
     ("/permissions", "Review or revoke remembered file access"),
     ("/login", "Connect or switch an assistant provider"),
     ("/model", "Choose a model for the current provider"),
     ("/new", "Start a new chat for this resume"),
-    ("/context", "Show the current chat context"),
     (
         "/logout",
         "Disconnect Texo and remove the selected saved API key",
@@ -207,32 +206,6 @@ impl Assistant {
         self.scroll_from_bottom = 0;
     }
 
-    fn conversation(&self) -> Vec<ConversationMessage> {
-        self.messages
-            .iter()
-            .filter_map(Message::conversation_message)
-            .collect()
-    }
-
-    pub fn show_context(
-        &mut self,
-        resume: &str,
-        source_kind: Option<&str>,
-        source: &str,
-        path: &Path,
-    ) {
-        let bytes = request_context(source, path, &self.conversation()).len();
-        let mut lines = vec![format!("Resume: {resume}")];
-        if let Some(source_kind) = source_kind {
-            lines.push(format!("Source: {source_kind}"));
-        }
-        lines.push(format!("Context: {bytes} / {MAX_CONTEXT_BYTES} bytes"));
-
-        self.clear_input();
-        self.command_selection = 0;
-        self.notice(lines.join("\n"), MessageKind::LocalNotice);
-    }
-
     fn run_command(&mut self, command: &str) -> Result<()> {
         self.input = new_input();
         self.command_selection = 0;
@@ -355,7 +328,11 @@ impl Assistant {
             return Ok(());
         }
 
-        let mut conversation = self.conversation();
+        let mut conversation: Vec<_> = self
+            .messages
+            .iter()
+            .filter_map(Message::conversation_message)
+            .collect();
         conversation.push(ConversationMessage {
             role: "user",
             content: prompt.clone(),

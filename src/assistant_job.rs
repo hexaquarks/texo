@@ -27,7 +27,7 @@ use crate::assistant_permission::{PermissionRequest, PermissionRequests, permiss
 const REQUEST_TIMEOUT: Duration = llm::REQUEST_TIMEOUT;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_RESPONSE_BYTES: u64 = llm::MAX_RESPONSE_BYTES as u64;
-pub(super) const MAX_CONTEXT_BYTES: usize = 200_000;
+const MAX_CONTEXT_BYTES: usize = 200_000;
 
 const ASSISTANT_INSTRUCTIONS: &str = "You are Texo, a concise resume editing assistant. \
     Your default context is the currently viewed resume: the document named in document and its \
@@ -340,21 +340,13 @@ fn check_codex_login(cancelled: &AtomicBool) -> Result<()> {
     }
 }
 
-pub(super) fn request_context(
-    source: &str,
-    path: &Path,
-    messages: &[ConversationMessage],
-) -> String {
-    serde_json::json!({
+fn build_prompt(source: &str, path: &Path, messages: &[ConversationMessage]) -> Result<String> {
+    let context = serde_json::json!({
         "document": path.file_name().unwrap_or_default().to_string_lossy(),
         "current_tex": source,
         "conversation": messages,
-    })
-    .to_string()
-}
-
-fn build_prompt(source: &str, path: &Path, messages: &[ConversationMessage]) -> Result<String> {
-    let context = request_context(source, path, messages);
+    });
+    let context = serde_json::to_string(&context)?;
     ensure!(
         context.len() <= MAX_CONTEXT_BYTES,
         "This conversation is too large. Use /new to clear the chat and try again"
