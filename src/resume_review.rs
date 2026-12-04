@@ -21,7 +21,7 @@ impl App {
             return;
         }
 
-        if self.session.history.view.is_some() {
+        if self.session.history.view.is_some() && command != "/new" {
             self.session.status = "Return to Working copy to ask AI for changes.".into();
             return;
         }

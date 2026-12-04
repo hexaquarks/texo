@@ -268,6 +268,7 @@ fn oversized_context_is_rejected_before_a_worker_can_start() {
         .err()
         .expect("Oversized context must fail synchronously");
     assert!(error.to_string().contains("conversation is too large"));
+    assert!(error.to_string().contains("/new"));
 }
 
 #[cfg(unix)]

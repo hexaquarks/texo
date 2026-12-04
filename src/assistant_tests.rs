@@ -4,8 +4,8 @@ use super::*;
 #[test]
 fn review_confirmation_is_appended_and_scrolls_into_view() {
     let mut assistant = Assistant::new();
-    assistant.notice("Earlier summary".into(), false);
-    assistant.notice("Build failed".into(), true);
+    assistant.notice("Earlier summary".into(), MessageKind::Notice);
+    assistant.notice("Build failed".into(), MessageKind::Error);
     assistant.scroll_from_bottom = SCROLL_LINES;
 
     assistant.report_edit_result("Proposal discarded; no changes accepted.");

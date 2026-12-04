@@ -99,6 +99,34 @@ test('AI proposals refine the pending draft, protect the buffer, accept, save, a
     }, { prepare });
 });
 
+test('starting a new chat keeps the pending proposal for the next request', async () => {
+    await withTexo('new-chat', async ({ terminal, root, workspace }) => {
+        await terminal.resize(140, 42);
+        await createResume(terminal, 'Engineering resume');
+        const original = await readFile(await documentPath(workspace), 'utf8');
+
+        await ask(terminal, 'first');
+        await terminal.getByText('Reviewing AI changes').expect();
+        await terminal.getByText('Ask Texo...').click();
+        await paste(terminal, '/new');
+        await terminal.getByText('Start a new chat for this resume').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'new-chat-command.png'));
+
+        await terminal.press('Enter');
+        await terminal.getByText('New chat started.').expect();
+        await terminal.getByText('Fixture completed first').expect({ not: true });
+        await terminal.getByText('Reviewing AI changes').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'new-chat-result.png'));
+
+        await ask(terminal, 'refine');
+        await terminal.getByText('Fixture completed refine').expect();
+        const context = JSON.parse(await readFile(join(root, 'bin/context.json'), 'utf8'));
+        assert.match(context.current_tex, /First draft/);
+        assert.deepEqual(context.conversation, [{ role: 'user', content: 'refine' }]);
+        assert.equal(await readFile(await documentPath(workspace), 'utf8'), original);
+    }, { prepare });
+});
+
 test('late AI replies preserve newer local edits across a resize', async () => {
     await withTexo('assistant-stale', async ({ terminal, root, workspace }) => {
         await terminal.resize(160, 50);

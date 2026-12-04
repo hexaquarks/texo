@@ -450,7 +450,7 @@ fn message_marker(kind: MessageKind) -> (&'static str, Style) {
     match kind {
         MessageKind::User => (" > ", Style::new()),
         MessageKind::Reply => (" • ", Style::new().fg(theme::GREEN)),
-        MessageKind::Notice => (" · ", theme::muted()),
+        MessageKind::Notice | MessageKind::LocalNotice => (" · ", theme::muted()),
         MessageKind::Error => (" ! ", Style::new()),
         MessageKind::Cancelled => (" – ", theme::muted()),
     }

@@ -349,7 +349,7 @@ fn build_prompt(source: &str, path: &Path, messages: &[ConversationMessage]) -> 
     let context = serde_json::to_string(&context)?;
     ensure!(
         context.len() <= MAX_CONTEXT_BYTES,
-        "This conversation is too large. Clear the chat and try again"
+        "This conversation is too large. Use /new to clear the chat and try again"
     );
 
     Ok(format!(
