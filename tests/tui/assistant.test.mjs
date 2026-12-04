@@ -99,6 +99,44 @@ test('AI proposals refine the pending draft, protect the buffer, accept, save, a
     }, { prepare });
 });
 
+test('local chat commands measure the active draft and reset only the conversation', async () => {
+    await withTexo('chat-context', async ({ terminal, root, workspace }) => {
+        await terminal.resize(140, 42);
+        await ask(terminal, '/context');
+        await terminal.getByText('Resume: None').expect();
+        await terminal.getByText('Source:').expect({ not: true });
+
+        await createResume(terminal, 'Engineering resume');
+
+        await ask(terminal, '/context');
+        await terminal.getByText('Resume: Engineering resume').expect();
+        await terminal.getByText('Source: Working copy').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'context-working.png'));
+
+        await ask(terminal, 'first');
+        await terminal.getByText('Reviewing AI changes').expect();
+        await ask(terminal, '/context');
+        await terminal.getByText('Source: Pending proposal').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'context-proposal.png'));
+
+        const original = await readFile(await documentPath(workspace), 'utf8');
+        await ask(terminal, '/new');
+        await terminal.getByText('New chat started.').expect();
+        await terminal.getByText('Source: Pending proposal').expect({ not: true });
+        await terminal.getByText('Reviewing AI changes').expect();
+        await terminal.screenshot(join(ARTIFACTS, 'context-new.png'));
+
+        await ask(terminal, '/context');
+        await ask(terminal, 'refine');
+        await terminal.getByText('Fixture completed refine').expect();
+
+        const context = JSON.parse(await readFile(join(root, 'bin/context.json'), 'utf8'));
+        assert.match(context.current_tex, /First draft/);
+        assert.deepEqual(context.conversation, [{ role: 'user', content: 'refine' }]);
+        assert.equal(await readFile(await documentPath(workspace), 'utf8'), original);
+    }, { prepare });
+});
+
 test('late AI replies preserve newer local edits across a resize', async () => {
     await withTexo('assistant-stale', async ({ terminal, root, workspace }) => {
         await terminal.resize(160, 50);

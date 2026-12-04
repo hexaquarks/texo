@@ -4,8 +4,8 @@ use super::*;
 #[test]
 fn review_confirmation_is_appended_and_scrolls_into_view() {
     let mut assistant = Assistant::new();
-    assistant.notice("Earlier summary".into(), false);
-    assistant.notice("Build failed".into(), true);
+    assistant.notice("Earlier summary".into(), MessageKind::Notice);
+    assistant.notice("Build failed".into(), MessageKind::Error);
     assistant.scroll_from_bottom = SCROLL_LINES;
 
     assistant.report_edit_result("Proposal discarded; no changes accepted.");
@@ -53,6 +53,37 @@ fn slash_commands_complete_dynamically_and_never_enter_model_history() {
             .contains("accidental-secret")
     );
     assert_eq!(assistant.messages.last().unwrap().kind, MessageKind::Error);
+}
+
+#[test]
+fn context_reports_serialized_bytes_even_above_the_request_limit() {
+    let path = Path::new("resume.tex");
+    let source = format!(
+        "{}\n{}",
+        r#"\section{"Research"}"#,
+        "界".repeat(MAX_CONTEXT_BYTES)
+    );
+    let mut assistant = Assistant::new();
+    assistant
+        .messages
+        .push(Message::reply("Previous reply".into()));
+    assistant.report_edit_result("Proposal discarded.");
+
+    let expected = serde_json::json!({
+        "document": "resume.tex",
+        "current_tex": source,
+        "conversation": [
+            {"role": "assistant", "content": "Previous reply"},
+            {"role": "assistant", "content": "Proposal discarded."},
+        ],
+    });
+    let bytes = expected.to_string().len();
+    assert!(bytes > MAX_CONTEXT_BYTES);
+
+    assistant.show_context("Research", Some("Working copy"), &source, path);
+    let summary = &assistant.messages.last().unwrap().content;
+    assert!(summary.contains(&format!("Context: {bytes} / {MAX_CONTEXT_BYTES} bytes")));
+    assert_eq!(assistant.conversation().len(), 2);
 }
 
 #[test]

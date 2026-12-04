@@ -15,16 +15,18 @@ use texo::{
 };
 
 use crate::{
-    assistant_job::{AssistantJob, ConversationMessage},
+    assistant_job::{AssistantJob, ConversationMessage, MAX_CONTEXT_BYTES, request_context},
     file_permission_prompt::FilePermissionPrompt,
 };
 
 const SCROLL_LINES: usize = 3;
-const CHAT_COMMANDS: [(&str, &str); 5] = [
+const CHAT_COMMANDS: [(&str, &str); 7] = [
     ("/settings", "Configure the resume folder"),
     ("/permissions", "Review or revoke remembered file access"),
     ("/login", "Connect or switch an assistant provider"),
     ("/model", "Choose a model for the current provider"),
+    ("/new", "Start a new chat for this resume"),
+    ("/context", "Show the current chat context"),
     (
         "/logout",
         "Disconnect Texo and remove the selected saved API key",
@@ -42,6 +44,7 @@ enum MessageKind {
     User,
     Reply,
     Notice,
+    LocalNotice,
     Error,
     Cancelled,
 }
@@ -84,7 +87,7 @@ impl Message {
         let role = match self.kind {
             MessageKind::User => "user",
             MessageKind::Reply | MessageKind::Notice => "assistant",
-            MessageKind::Error | MessageKind::Cancelled => return None,
+            MessageKind::LocalNotice | MessageKind::Error | MessageKind::Cancelled => return None,
         };
 
         Some(ConversationMessage {
@@ -179,7 +182,10 @@ impl Assistant {
         self.login = None;
         self.profile = profile.clone();
         if model_changed {
-            self.notice(format!("Model selected: {}", profile.model), false);
+            self.notice(
+                format!("Model selected: {}", profile.model),
+                MessageKind::Notice,
+            );
             return;
         }
         self.messages.clear();
@@ -193,24 +199,49 @@ impl Assistant {
                 profile.model
             )
         };
-        self.notice(mode, false);
+        self.notice(mode, MessageKind::Notice);
     }
 
-    fn notice(&mut self, text: String, error: bool) {
-        let kind = if error {
-            MessageKind::Error
-        } else {
-            MessageKind::Notice
-        };
-
+    fn notice(&mut self, text: String, kind: MessageKind) {
         self.messages.push(Message::new(kind, text));
         self.scroll_from_bottom = 0;
+    }
+
+    fn conversation(&self) -> Vec<ConversationMessage> {
+        self.messages
+            .iter()
+            .filter_map(Message::conversation_message)
+            .collect()
+    }
+
+    pub fn show_context(
+        &mut self,
+        resume: &str,
+        source_kind: Option<&str>,
+        source: &str,
+        path: &Path,
+    ) {
+        let bytes = request_context(source, path, &self.conversation()).len();
+        let mut lines = vec![format!("Resume: {resume}")];
+        if let Some(source_kind) = source_kind {
+            lines.push(format!("Source: {source_kind}"));
+        }
+        lines.push(format!("Context: {bytes} / {MAX_CONTEXT_BYTES} bytes"));
+
+        self.clear_input();
+        self.command_selection = 0;
+        self.notice(lines.join("\n"), MessageKind::LocalNotice);
     }
 
     fn run_command(&mut self, command: &str) -> Result<()> {
         self.input = new_input();
         self.command_selection = 0;
         match command {
+            "/new" => {
+                self.messages.clear();
+                self.transcript.reset();
+                self.notice("New chat started.".into(), MessageKind::LocalNotice);
+            }
             "/login" => self.login = Some(LoginDialog::new()),
             "/model" => {
                 let dialog = Profile::load()
@@ -227,12 +258,12 @@ impl Assistant {
                 self.transcript.reset();
                 self.notice(
                     "Texo disconnected. External Codex sign-in and environment variables are unchanged.".into(),
-                    false,
+                    MessageKind::Notice,
                 );
             }
             _ => self.notice(
-                "Unknown command. Use /login, /model, or /logout.".into(),
-                true,
+                "Unknown command. Type / to see available commands.".into(),
+                MessageKind::Error,
             ),
         }
         Ok(())
@@ -319,16 +350,12 @@ impl Assistant {
 
         if prompt.trim_start().starts_with('/') {
             if let Err(error) = self.run_command(prompt.trim()) {
-                self.notice(error.to_string(), true);
+                self.notice(error.to_string(), MessageKind::Error);
             }
             return Ok(());
         }
 
-        let mut conversation: Vec<_> = self
-            .messages
-            .iter()
-            .filter_map(Message::conversation_message)
-            .collect();
+        let mut conversation = self.conversation();
         conversation.push(ConversationMessage {
             role: "user",
             content: prompt.clone(),
@@ -460,7 +487,7 @@ impl Assistant {
 
     /// Append the review outcome without rewriting the assistant's earlier summary.
     pub fn report_edit_result(&mut self, outcome: &str) {
-        self.notice(outcome.to_owned(), false);
+        self.notice(outcome.to_owned(), MessageKind::Notice);
     }
 
     pub fn cancel(&mut self) {
