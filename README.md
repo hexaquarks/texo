@@ -1,4 +1,15 @@
 <p align="center">
+  <img
+    width="180"
+    alt="Texo"
+    src="assets/texo-steel-blue.png"
+  />
+</p>
+<h1 align="center">
+  Texo
+</h1>
+
+<p align="center">
   <a href="https://github.com/hexaquarks/texo/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/hexaquarks/texo/tests.yml?branch=main&amp;label=tests" /></a>
   <a href="https://app.codecov.io/gh/hexaquarks/texo"><img alt="Coverage" src="https://img.shields.io/codecov/c/github/hexaquarks/texo/main" /></a>
   <a href="https://github.com/hexaquarks/texo/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/hexaquarks/texo" /></a>
