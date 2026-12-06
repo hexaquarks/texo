@@ -1,3 +1,11 @@
+<h1 align="center">
+  <img
+    width="96"
+    alt="Project logo"
+    src="assets/texo-steel-blue.png"
+  /><br />Texo
+</h1>
+
 <p align="center">
   <a href="https://github.com/hexaquarks/texo/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/hexaquarks/texo/tests.yml?branch=main&amp;label=tests" /></a>
   <a href="https://app.codecov.io/gh/hexaquarks/texo"><img alt="Coverage" src="https://img.shields.io/codecov/c/github/hexaquarks/texo/main" /></a>
