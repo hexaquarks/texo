@@ -1,12 +1,9 @@
-<p align="center">
-  <img
-    width="180"
-    alt="Texo"
-    src="assets/texo-steel-blue.png"
-  />
-</p>
 <h1 align="center">
-  Texo
+  <img
+    width="96"
+    alt="Project logo"
+    src="assets/texo-steel-blue.png"
+  /><br />Texo
 </h1>
 
 <p align="center">
