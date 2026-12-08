@@ -20,7 +20,7 @@ fn rendered_dialog(app: &mut App) -> anyhow::Result<String> {
         app.project_dialog
             .as_mut()
             .unwrap()
-            .draw(frame, &app.session.preview)
+            .draw(frame, &app.session.preview, Default::default())
     })?;
 
     Ok(terminal
@@ -363,10 +363,11 @@ fn project_dialogs_fit_small_terminals_and_show_action_specific_titles() -> anyh
         for (width, height) in [(1, 1), (20, 5)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height))?;
             terminal.draw(|frame| {
-                app.project_dialog
-                    .as_mut()
-                    .unwrap()
-                    .draw(frame, &app.session.preview)
+                app.project_dialog.as_mut().unwrap().draw(
+                    frame,
+                    &app.session.preview,
+                    Default::default(),
+                )
             })?;
         }
     }
@@ -381,7 +382,7 @@ fn project_dialogs_fit_small_terminals_and_show_action_specific_titles() -> anyh
         app.project_dialog
             .as_mut()
             .unwrap()
-            .draw(frame, &app.session.preview)
+            .draw(frame, &app.session.preview, Default::default())
     })?;
     Ok(())
 }

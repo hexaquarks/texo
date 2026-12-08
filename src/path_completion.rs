@@ -216,7 +216,14 @@ impl PathCompletion {
         };
     }
 
-    pub fn draw_form(&self, frame: &mut Frame, layout: &FormLayout, title: &str, focused: bool) {
+    pub fn draw_form(
+        &self,
+        frame: &mut Frame,
+        layout: &FormLayout,
+        title: &str,
+        focused: bool,
+        hover: crate::hover::Hover,
+    ) {
         if !focused {
             layout.draw(frame, title);
             return;
@@ -249,6 +256,12 @@ impl PathCompletion {
         };
         layout.draw_with_help(frame, title, bindings);
         self.draw_choices(frame, area);
+        hover.rows(
+            frame,
+            area,
+            self.first_visible(area.height),
+            self.choices.len(),
+        );
     }
 
     fn draw_choices(&self, frame: &mut Frame, area: Rect) {

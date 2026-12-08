@@ -215,7 +215,7 @@ impl App {
         }
     }
 
-    pub(super) fn draw_shortcut_help(&self, frame: &mut Frame) {
+    pub(super) fn draw_shortcut_help(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         let area = self.shortcut_modal_area(frame.area());
         let block = Block::default()
             .borders(Borders::ALL)
@@ -239,6 +239,7 @@ impl App {
             "/ Search commands or shortcuts".into()
         };
         frame.render_widget(Paragraph::new(search_text).style(theme::muted()), search);
+        hover.paint(frame, search);
 
         let limit = self.shortcut_scroll_limit(frame.area());
         let scroll = self.shortcut_scroll.min(limit);

@@ -100,7 +100,7 @@ impl App {
         }
     }
 
-    pub(super) fn draw_diagnostic_details(&self, frame: &mut Frame) {
+    pub(super) fn draw_diagnostic_details(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         let area = Self::diagnostic_modal_area(frame.area());
         let limit = self.diagnostic_scroll_limit(frame.area());
         let scroll = self.session.diagnostic_scroll.min(limit);
@@ -117,6 +117,14 @@ impl App {
                 .scroll((scroll, 0)),
             area,
         );
+
+        let close = Rect::new(
+            area.x,
+            area.bottom().saturating_sub(1),
+            area.width,
+            area.height.min(1),
+        );
+        hover.paint(frame, close);
 
         if limit > 0 {
             let mut scrollbar =

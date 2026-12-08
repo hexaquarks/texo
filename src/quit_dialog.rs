@@ -108,7 +108,7 @@ impl QuitDialog {
         None
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) {
+    pub(super) fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         let layout = self.layout(frame.area());
         layout.draw(frame, "Quit Texo?");
         frame.render_widget(
@@ -117,6 +117,7 @@ impl QuitDialog {
             layout.body,
         );
         dialog_ui::buttons(frame, layout.buttons, QUIT_LABEL, self.focus, true);
+        hover.paint_each(frame, layout.buttons);
         if self.max_scroll(frame.area()) > 0 {
             frame.render_widget(
                 Paragraph::new(texo::theme::shortcuts(&[

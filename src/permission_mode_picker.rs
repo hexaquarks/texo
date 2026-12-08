@@ -12,7 +12,10 @@ use ratatui::{
 };
 use texo::theme;
 
-use crate::config::{FilePermissionMode, Settings};
+use crate::{
+    config::{FilePermissionMode, Settings},
+    hover::Hover,
+};
 
 const TITLE: &str = "Resume file permissions";
 const SCOPE: &str = concat!(
@@ -175,7 +178,7 @@ impl PermissionModePicker {
         first..(first + capacity).min(CHOICE_COUNT)
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
         let layout = self.layout(area);
         frame.render_widget(
             Paragraph::new(TITLE).style(theme::pane_title(true)),
@@ -197,6 +200,17 @@ impl PermissionModePicker {
 
         let options = self.visible(layout.options).map(|index| self.row(index));
         frame.render_widget(List::new(options), layout.options);
+
+        let visible = self.visible(layout.options);
+        for row in 0..visible.len() as u16 {
+            let area = Rect::new(
+                layout.options.x,
+                layout.options.y + row * ROW_HEIGHT,
+                layout.options.width,
+                ROW_HEIGHT,
+            );
+            hover.paint(frame, area);
+        }
 
         frame.render_widget(
             Paragraph::new(self.error.as_str())

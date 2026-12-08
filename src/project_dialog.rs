@@ -417,14 +417,16 @@ impl ProjectDialog {
         self.completion.refresh(PathField::Import, &self.source);
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, preview: &Preview) {
+    pub fn draw(&mut self, frame: &mut Frame, preview: &Preview, hover: crate::hover::Hover) {
         if self.focus == Control::Templates
             && let Some(gallery) = &mut self.gallery
         {
-            gallery.draw(frame, preview);
+            gallery.draw(frame, preview, hover);
             return;
         }
 
+        let importing_pdf = self.is_importing_pdf();
+        let field_hover = hover.when(!importing_pdf);
         let layout = self.layout(frame.area());
         let title = match self.action {
             Action::ImportResume => "Import resume",
@@ -443,8 +445,13 @@ impl ProjectDialog {
             );
             format!("Template · {}", template.name).into()
         } else {
-            self.completion
-                .draw_form(frame, &layout, title, self.focus == Control::Source);
+            self.completion.draw_form(
+                frame,
+                &layout,
+                title,
+                self.focus == Control::Source,
+                field_hover,
+            );
 
             if matches!(self.action, Action::ImportResume) {
                 "Choose a .tex file, .pdf file, or project folder.".into()
@@ -472,6 +479,12 @@ impl ProjectDialog {
                     .highlight_symbol("› "),
                 layout.row(3, 8),
                 &mut self.selection,
+            );
+            field_hover.rows(
+                frame,
+                layout.row(3, 8),
+                self.selection.offset(),
+                plan.candidates.len(),
             );
             if !plan.is_converted_pdf() {
                 frame.render_widget(
@@ -527,6 +540,7 @@ impl ProjectDialog {
                     &self.name,
                     self.focus == Control::Name,
                 );
+                field_hover.paint_each(frame, [layout.row(3, 3), layout.row(8, 3)]);
                 frame.render_widget(
                     Paragraph::new("Review the files before copying.").style(theme::muted()),
                     layout.row(11, 1),
@@ -538,6 +552,7 @@ impl ProjectDialog {
                     &self.name,
                     self.focus == Control::Name,
                 );
+                field_hover.paint(frame, layout.row(3, 3));
                 let note = if matches!(self.action, Action::DuplicateResume) {
                     "Copies the working copy and supporting files into a new resume."
                 } else {
@@ -572,5 +587,8 @@ impl ProjectDialog {
             matches!(self.action, Action::DeleteResume)
                 || (matches!(self.action, Action::ReloadSource) && !self.losses.is_empty()),
         );
+        let [cancel, submit] = layout.buttons;
+        hover.paint(frame, cancel);
+        field_hover.paint(frame, submit);
     }
 }

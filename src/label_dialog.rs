@@ -260,7 +260,7 @@ impl LabelDialog {
         }
     }
 
-    pub fn draw(&mut self, frame: &mut Frame) {
+    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
         let screen = frame.area();
         let area = Self::panel(screen);
         frame.render_widget(Clear, area);
@@ -275,6 +275,7 @@ impl LabelDialog {
             let [name_label, name, limits, colors, _] = Self::custom_rows(form);
             frame.render_widget(Paragraph::new("Custom label"), name_label);
             field(frame, name, &self.name, !self.color_focused);
+            hover.paint(frame, name);
             frame.render_widget(
                 Paragraph::new(format!(
                     "Up to {MAX_LABEL_WORDS} words · {MAX_LABEL_CHARS} characters"
@@ -292,6 +293,7 @@ impl LabelDialog {
                     style = style.bg(theme::SELECTION).add_modifier(Modifier::BOLD);
                 }
                 frame.render_widget(Paragraph::new(color.name()).style(style), area);
+                hover.paint(frame, area);
             }
         } else {
             let mut items = vec![ListItem::new("No label")];
@@ -310,6 +312,7 @@ impl LabelDialog {
                 form,
                 &mut self.selection,
             );
+            hover.rows(frame, form, self.selection.offset(), self.choices.len() + 2);
         }
 
         if !self.custom && self.error.is_empty() {
@@ -361,7 +364,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height))?;
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         dialog.handle_event(key(KeyCode::End), screen);
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
         assert!(dialog.selection.offset() > 0);
 
         dialog.handle_event(key(KeyCode::PageUp), screen);
@@ -378,7 +381,7 @@ mod tests {
             screen,
         );
         assert_eq!(dialog.selection.selected(), Some(dialog.choices.len()));
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
 
         let offset = dialog.selection.offset();
         let expected = dialog.choices[offset - 1].clone();

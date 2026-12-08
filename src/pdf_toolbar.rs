@@ -114,6 +114,12 @@ impl App {
             Paragraph::new(labels[1].as_str()).style(export_style),
             buttons[1],
         );
+        let hover = self.workspace_hover();
+        let can_rebuild_history = self.session.history.view.is_some();
+        hover
+            .when(compile_enabled || can_rebuild_history)
+            .paint(frame, buttons[0]);
+        hover.when(export_enabled).paint(frame, buttons[1]);
     }
 }
 
@@ -127,6 +133,8 @@ mod tests {
         crossterm::event::{
             Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
         },
+        layout::Position,
+        style::Color,
     };
     use std::fs;
 
@@ -146,6 +154,20 @@ mod tests {
         let [compile, export] = app.pdf_toolbar_buttons(app.preview_area(SCREEN));
         assert!(!compile.intersects(export));
         assert!(export.bottom() <= app.preview_body_area(app.preview_area(SCREEN)).y);
+
+        let mut terminal = Terminal::new(TestBackend::new(SCREEN.width, SCREEN.height))?;
+        let compile_label = Position::new(compile.x + 1, compile.y);
+        app.hover = crate::hover::Hover::at(compile_label);
+        terminal.draw(|frame| app.draw(frame))?;
+
+        let hovered = &terminal.backend().buffer()[compile_label];
+        assert_eq!(hovered.symbol(), "R");
+        assert_eq!(hovered.fg, theme::BACKGROUND);
+        let Color::Rgb(red, green, blue) = hovered.bg else {
+            panic!("Expected a green RGB fill for the hovered Recompile button");
+        };
+        assert!(green > red && green > blue);
+        assert_ne!(hovered.bg, theme::GREEN);
 
         app.handle_event(
             Event::Mouse(MouseEvent {

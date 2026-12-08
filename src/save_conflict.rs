@@ -121,7 +121,7 @@ impl SaveConflict {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) {
+    pub(super) fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         let layout = ConflictLayout::new(frame.area(), self.comparison.len());
         frame.render_widget(Clear, layout.area);
         frame.render_widget(
@@ -161,6 +161,8 @@ impl SaveConflict {
             layout.preserve,
         );
         frame.render_widget(theme::shortcuts(&[("l", "Load from disk…")]), layout.reload);
+        hover.paint_shortcut(frame, layout.preserve);
+        hover.paint_shortcut(frame, layout.reload);
 
         let help = if self.message.is_empty() {
             theme::shortcuts(&[("Arrows", "Scroll"), ("Esc", "Keep editing")])

@@ -142,7 +142,12 @@ impl TemplateGallery {
         None
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, document_preview: &Preview) {
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame,
+        document_preview: &Preview,
+        hover: crate::hover::Hover,
+    ) {
         let layout = Self::layout(frame.area());
         layout.draw_with_help(
             frame,
@@ -182,6 +187,13 @@ impl TemplateGallery {
         );
         self.draw_preview(frame, preview, document_preview);
         buttons(frame, layout.buttons, ACTION, ButtonFocus::Action, false);
+        hover.paint_each(frame, layout.buttons);
+        if let Some(position) = hover.position().filter(|&position| list.contains(position)) {
+            let row = self.selection.offset() + usize::from(position.y - list.y);
+            hover
+                .when(template_index_at_row(row).is_some())
+                .row(frame, list);
+        }
     }
 
     fn draw_preview(&mut self, frame: &mut Frame, area: Rect, preview: &Preview) {

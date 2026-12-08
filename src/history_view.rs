@@ -503,6 +503,19 @@ impl App {
         );
         *self.session.history.selection.offset_mut() = state.offset();
 
+        let hover = self.workspace_hover();
+        hover.paint(frame, working);
+        if let Some(position) = hover.position()
+            && let Some((_, row)) = revision_at(entries, position, state.offset(), count)
+        {
+            let menu = Rect::new(row.right() - 1, row.y, 1, row.height);
+            let revision = Rect {
+                width: row.width - 1,
+                ..row
+            };
+            hover.paint_each(frame, [revision, menu]);
+        }
+
         if let Some(error) = &self.session.history.error {
             frame.render_widget(
                 Paragraph::new(error.as_str()).style(theme::muted()),
@@ -541,16 +554,17 @@ impl App {
                 if working.contains(position) {
                     self.return_to_working_copy();
                     self.focus = Focus::Editor;
-                } else if entries.contains(position) {
-                    let index = self.session.history.selection.offset()
-                        + usize::from((mouse.row - entries.y) / REVISION_ROWS);
-                    if index < self.session.history.revisions.len() {
-                        self.session.history.selection.select(Some(index + 1));
-                        if mouse.column == entries.right().saturating_sub(1) {
-                            self.open_revision_menu();
-                        } else {
-                            self.open_selected_revision();
-                        }
+                } else if let Some((index, row)) = revision_at(
+                    entries,
+                    position,
+                    self.session.history.selection.offset(),
+                    self.session.history.revisions.len(),
+                ) {
+                    self.session.history.selection.select(Some(index + 1));
+                    if mouse.column == row.right() - 1 {
+                        self.open_revision_menu();
+                    } else {
+                        self.open_selected_revision();
                     }
                 }
             } else {
@@ -620,13 +634,6 @@ impl App {
             view.revision.label(),
             view.preview.zoom_percent()
         );
-        frame.render_widget(
-            Paragraph::new(vec![
-                Line::styled(label, theme::pane_title(true)),
-                Line::styled("Current dependencies · source history only", theme::muted()),
-            ]),
-            title,
-        );
         if let Some(error) = &view.error {
             frame.render_widget(
                 Paragraph::new(format!("Historical build failed\n{error}"))
@@ -643,11 +650,24 @@ impl App {
         } else {
             view.preview.draw(frame, body);
         }
+        let heading = if let Some(destination) = self.hovered_pdf_link() {
+            let label = crate::projects::sidebar_text(destination, title.width);
+            Line::styled(label, super::workspace_view::pdf_link_style())
+        } else {
+            Line::styled(label, theme::pane_title(true))
+        };
+        frame.render_widget(
+            Paragraph::new(vec![
+                heading,
+                Line::styled("Current dependencies · source history only", theme::muted()),
+            ]),
+            title,
+        );
     }
 
-    pub(super) fn draw_history_dialog(&mut self, frame: &mut Frame) {
+    pub(super) fn draw_history_dialog(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
         if let Some(HistoryDialog::Menu(menu)) = &mut self.session.history.dialog {
-            menu.draw(frame);
+            menu.draw(frame, hover);
             return;
         }
         let Some(dialog) = &self.session.history.dialog else {
@@ -707,4 +727,24 @@ impl App {
             footer,
         );
     }
+}
+
+fn revision_at(
+    entries: Rect,
+    point: ratatui::layout::Position,
+    offset: usize,
+    count: usize,
+) -> Option<(usize, Rect)> {
+    if !entries.contains(point) {
+        return None;
+    }
+    let row = (point.y - entries.y) / REVISION_ROWS;
+    let index = offset + usize::from(row);
+    let area = Rect::new(
+        entries.x,
+        entries.y + row * REVISION_ROWS,
+        entries.width,
+        REVISION_ROWS,
+    );
+    (index < count && area.bottom() <= entries.bottom()).then_some((index, area))
 }

@@ -107,6 +107,7 @@ impl App {
             theme::muted().bg(theme::BUTTON)
         };
         frame.render_widget(Paragraph::new(label).centered().style(style), button);
+        self.workspace_hover().when(available).paint(frame, button);
 
         let preview = self.active_preview();
         if cached {

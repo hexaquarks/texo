@@ -16,9 +16,15 @@ use reqwest::Url;
 use texo::theme;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::clipboard::{ClipboardAccess, SystemClipboard};
+use crate::{
+    clipboard::{ClipboardAccess, SystemClipboard},
+    hover::Hover,
+};
 
-use super::{Message, MessageKind};
+use super::{
+    Message, MessageKind,
+    chat_markdown::{Link, Markdown},
+};
 
 const CONTINUATION: &str = "   ";
 // Every first-row marker uses one terminal cell and a space on either side.
@@ -160,9 +166,9 @@ impl Transcript {
         if let Some((pressed_position, pressed_point)) = press
             && position == pressed_position
             && point == Some(pressed_point)
-            && let Some(url) = self.link_at(messages, position)
+            && let Some((_, _, link)) = self.link_at(messages, position)
         {
-            return TranscriptGesture::OpenLink(url.clone());
+            return TranscriptGesture::OpenLink(link.url.clone());
         }
 
         TranscriptGesture::Selection
@@ -182,7 +188,11 @@ impl Transcript {
         })
     }
 
-    fn link_at<'a>(&self, messages: &'a [Message], position: Position) -> Option<&'a Url> {
+    fn link_at<'a>(
+        &self,
+        messages: &'a [Message],
+        position: Position,
+    ) -> Option<(&TranscriptRow, &'a Markdown, &'a Link)> {
         if !self.viewport.contains(position) {
             return None;
         }
@@ -198,7 +208,37 @@ impl Transcript {
             return None;
         }
 
-        markdown.link_at(hit.byte)
+        Some((row, markdown, markdown.link_at(hit.byte)?))
+    }
+
+    pub(super) fn paint_hovered_link(&self, frame: &mut Frame, messages: &[Message], hover: Hover) {
+        let Some(position) = hover.position() else {
+            return;
+        };
+        let Some((row, markdown, link)) = self.link_at(messages, position) else {
+            return;
+        };
+
+        let mut column = self.viewport.x + PREFIX_WIDTH as u16;
+        let mut first = None;
+        let mut end = column;
+        for (byte, grapheme) in markdown.text[row.bytes.clone()].grapheme_indices(true) {
+            let next = column + grapheme_width(grapheme) as u16;
+            if next > self.viewport.right() {
+                break;
+            }
+
+            if link.bytes.contains(&(row.bytes.start + byte)) {
+                first.get_or_insert(column);
+                end = next;
+            }
+            column = next;
+        }
+
+        if let Some(first) = first {
+            let area = Rect::new(first, position.y, end - first, 1);
+            hover.paint(frame, area);
+        }
     }
 
     fn selected_text(&self, messages: &[Message]) -> Option<String> {

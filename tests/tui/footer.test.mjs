@@ -87,3 +87,45 @@ test('footer spacing, informational Prefix, and clipped controls are inactive', 
         await terminal.getByText('Prefix: Ctrl-x').expect({ not: true });
     });
 });
+
+test('hover follows actionable workspace and dialog controls without activating them', async () => {
+    await withTexo('footer-modal-hover', async ({ terminal }) => {
+        const settingsHover = terminal.getByStyle({ foreground: '#cdd6f4', background: '#181825' });
+        const keycapHover = terminal.getByStyle({ foreground: '#cdd6f4', background: '#333640' });
+        const optionHover = terminal.getByStyle({ background: '#363d53' });
+        const settings = terminal.getByText('Settings', { whitespace: 'exact' });
+        const settingsKeycap = terminal.getByText('Ctrl-x s', { whitespace: 'exact' });
+        const prefixLabel = terminal.getByText('Prefix', { whitespace: 'exact' });
+
+        async function moveTo(locator) {
+            const { start } = await locator.location();
+            await terminal.mouse.move(start.column, start.row);
+        }
+
+        await moveTo(settings);
+        await settings.and(settingsHover).expect();
+        await settingsKeycap.and(keycapHover).expect();
+        await terminal.getByText('WORKSPACE').expect({ not: true });
+
+        await moveTo(prefixLabel);
+        await settings.and(settingsHover).expect({ not: true });
+        await settingsKeycap.and(keycapHover).expect({ not: true });
+        await prefixLabel.and(settingsHover).expect({ not: true });
+
+        await terminal.press('Ctrl+x');
+        await moveTo(settings);
+        await terminal.press('s');
+        await terminal.getByText('WORKSPACE').expect();
+        await settings.and(settingsHover).expect({ not: true });
+
+        const vim = terminal.getByText('Vim', { whitespace: 'exact' });
+        await moveTo(vim);
+        await vim.and(optionHover).expect();
+        await terminal.getByText('Preference changes are not applied yet.').expect({ not: true });
+
+        await moveTo(terminal.getByText('WORKSPACE'));
+        await vim.and(optionHover).expect({ not: true });
+        await terminal.press('Escape');
+        await terminal.getByText('WORKSPACE').expect({ not: true });
+    }, { env: { NO_COLOR: '' } });
+});

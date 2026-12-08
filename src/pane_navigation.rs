@@ -51,60 +51,22 @@ impl App {
 
         let layout = self.workspace_layout(area);
         let position = Position::new(mouse.column, mouse.row);
-        let center = if layout.editor.is_empty() {
-            layout.assistant
-        } else if layout.assistant.is_empty() {
-            layout.editor
-        } else {
-            layout.editor.union(layout.assistant)
-        };
-        let preview = layout.preview;
-        let upper = if layout.editor.is_empty() {
-            preview
-        } else {
-            layout.editor
-        };
-        let chat = layout.assistant;
-
-        // Both cells bordering a split are handles; pane contents keep their normal mouse behavior.
-        let horizontal = !center.is_empty()
-            && !preview.is_empty()
-            && center.right() == preview.x
-            && position.x >= preview.x - 1
-            && position.x <= preview.x
-            && position.y >= center.y.max(preview.y)
-            && position.y < center.bottom().min(preview.bottom());
-        let vertical = !upper.is_empty()
-            && !chat.is_empty()
-            && upper.bottom() == chat.y
-            && position.y >= chat.y - 1
-            && position.y <= chat.y
-            && position.x >= upper.x.max(chat.x)
-            && position.x < upper.right().min(chat.right());
-
-        let (divider, pointer_start, size_start, total) = if horizontal {
-            (
-                PaneDivider::Preview,
-                mouse.column,
-                center.width,
-                center.width + preview.width,
-            )
-        } else if vertical {
-            (
-                PaneDivider::Chat,
-                mouse.row,
-                upper.height,
-                upper.height + chat.height,
-            )
-        } else {
+        let Some(handle) = divider_handles(&layout)
+            .into_iter()
+            .find(|handle| handle.area.contains(position))
+        else {
             return false;
+        };
+        let pointer_start = match handle.divider {
+            PaneDivider::Preview => position.x,
+            PaneDivider::Chat => position.y,
         };
 
         self.pane_drag = Some(PaneDrag {
-            divider,
+            divider: handle.divider,
             pointer_start,
-            size_start,
-            total,
+            size_start: handle.before,
+            total: handle.total,
             original_sizes: self.pane_sizes,
         });
         true
@@ -386,4 +348,57 @@ fn neighboring_pane(
                     .abs_diff(current.x + current.width / 2)
             }
         })
+}
+
+struct DividerHandle {
+    divider: PaneDivider,
+    area: Rect,
+    before: u16,
+    total: u16,
+}
+
+fn divider_handles(layout: &WorkspaceLayout) -> [DividerHandle; 2] {
+    let editor = layout.editor;
+    let chat = layout.assistant;
+    let preview = layout.preview;
+    let center = if editor.is_empty() {
+        chat
+    } else if chat.is_empty() {
+        editor
+    } else {
+        editor.union(chat)
+    };
+    let upper = if editor.is_empty() { preview } else { editor };
+
+    // Both cells bordering a split are handles; pane contents keep their normal mouse behavior.
+    let preview_handle = if !center.is_empty() && !preview.is_empty() && center.right() == preview.x
+    {
+        let top = center.y.max(preview.y);
+        let bottom = center.bottom().min(preview.bottom());
+        Rect::new(preview.x - 1, top, 2, bottom.saturating_sub(top))
+    } else {
+        Rect::default()
+    };
+    let chat_handle = if !upper.is_empty() && !chat.is_empty() && upper.bottom() == chat.y {
+        let left = upper.x.max(chat.x);
+        let right = upper.right().min(chat.right());
+        Rect::new(left, chat.y - 1, right.saturating_sub(left), 2)
+    } else {
+        Rect::default()
+    };
+
+    [
+        DividerHandle {
+            divider: PaneDivider::Preview,
+            area: preview_handle,
+            before: center.width,
+            total: center.width + preview.width,
+        },
+        DividerHandle {
+            divider: PaneDivider::Chat,
+            area: chat_handle,
+            before: upper.height,
+            total: upper.height + chat.height,
+        },
+    ]
 }

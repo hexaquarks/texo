@@ -25,9 +25,9 @@ pub(super) struct StyledText {
 }
 
 #[derive(Clone)]
-struct Link {
-    bytes: Range<usize>,
-    url: Url,
+pub(super) struct Link {
+    pub(super) bytes: Range<usize>,
+    pub(super) url: Url,
 }
 
 impl Markdown {
@@ -43,11 +43,11 @@ impl Markdown {
         renderer.finish()
     }
 
-    pub(super) fn link_at(&self, byte: usize) -> Option<&Url> {
+    pub(super) fn link_at(&self, byte: usize) -> Option<&Link> {
         let index = self.links.partition_point(|link| link.bytes.end <= byte);
         let link = self.links.get(index)?;
 
-        link.bytes.contains(&byte).then_some(&link.url)
+        link.bytes.contains(&byte).then_some(link)
     }
 }
 
@@ -419,12 +419,12 @@ mod tests {
             "License (https://example.com/license) and https://example.com"
         );
         assert_eq!(
-            markdown.link_at(0).unwrap().as_str(),
+            markdown.link_at(0).unwrap().url.as_str(),
             "https://example.com/license"
         );
         let autolink = markdown.text.rfind("https://").unwrap();
         assert_eq!(
-            markdown.link_at(autolink).unwrap().host_str(),
+            markdown.link_at(autolink).unwrap().url.host_str(),
             Some("example.com")
         );
     }

@@ -5,7 +5,7 @@ use ratatui::{
     crossterm::event::{
         Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
     },
-    layout::Rect,
+    layout::{Position, Rect},
 };
 use secrecy::SecretString;
 use texo::auth::{
@@ -171,35 +171,14 @@ impl LoginDialog {
             }
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
                 let content = dialog_content(area);
-                let row = mouse.row.saturating_sub(content.y + MENU_HEADER_ROWS);
-                if self.step == Step::Model
-                    && content.contains((mouse.column, mouse.row).into())
-                    && mouse.row >= content.y.saturating_add(MENU_HEADER_ROWS)
-                    && usize::from(row) < model_visible_rows(content)
-                {
-                    let offset = self
-                        .selection
-                        .saturating_sub(model_visible_rows(content).saturating_sub(1));
-                    if offset + usize::from(row) < self.models.len() {
-                        self.selection = offset + usize::from(row);
-                        return match self
-                            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-                        {
-                            Ok(Some(profile)) => LoginResult::Connected(profile),
-                            Err(error) => {
-                                self.error = error.to_string();
-                                LoginResult::Pending
-                            }
-                            _ => LoginResult::Pending,
-                        };
+                let position = Position::new(mouse.column, mouse.row);
+                if let Some(index) = self.choice_at(content, position) {
+                    self.selection = index;
+                    if self.step == Step::Model {
+                        self.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+                    } else {
+                        self.activate()
                     }
-                }
-                if content.contains((mouse.column, mouse.row).into())
-                    && mouse.row >= content.y.saturating_add(MENU_HEADER_ROWS)
-                    && usize::from(row) < self.choices().len()
-                {
-                    self.selection = usize::from(row);
-                    self.activate()
                 } else {
                     Ok(None)
                 }
@@ -452,7 +431,9 @@ mod login_job;
 mod login_view;
 
 use login_job::{LoginProcess, ModelJob, ModelLoader};
-use login_view::{MENU_HEADER_ROWS, dialog_content, model_visible_rows};
+#[cfg(test)]
+use login_view::MENU_HEADER_ROWS;
+use login_view::dialog_content;
 
 #[cfg(test)]
 #[path = "login_tests.rs"]
