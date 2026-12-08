@@ -1,11 +1,14 @@
 use ratatui::{
     Frame,
+    buffer::CellDiffOption,
     layout::{Constraint, Layout, Position, Rect},
     style::Style,
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 use texo::theme;
+
+use crate::hover::Hover;
 
 use super::{App, Focus, PaneSizes, pdf_toolbar::TOOLBAR_HEIGHT};
 
@@ -164,60 +167,76 @@ impl App {
 
         let source_state = self.session.editor.disk_state();
         self.draw_editor(frame, editor, &source_state);
-        self.draw_assistant(frame, assistant);
+        if !self.session.assistant.login_open() {
+            self.draw_assistant(frame, assistant, hover);
+        }
         self.draw_preview(frame, preview, &source_state);
         self.draw_diagnostics(frame, &layout);
 
         self.draw_status_bar(frame, &layout);
 
-        // Match the input router's precedence, even when two dialogs coexist.
+        self.draw_dialogs(frame, assistant);
+    }
+
+    fn draw_dialogs(&mut self, frame: &mut Frame, assistant: Rect) {
+        // Paint from the bottom of the input router's stack to the dialog that owns input.
         let hover = self.hover;
-        let quit = self.quit_dialog.is_some();
-        let conflict = self.save_conflict.is_some();
-        let history = self.session.history.dialog.is_some();
+        let above_conflict = self.quit_dialog.is_some();
+        let above_history = above_conflict || self.save_conflict.is_some();
+        let above_shortcuts = above_history || self.session.history.dialog.is_some();
+        let above_details = above_shortcuts || self.shortcuts_open;
         let details = self.diagnostic_details_open();
-        let shortcuts = self.shortcuts_open;
-        let label = self.label_dialog.is_some();
-        let project = self.project_dialog.is_some();
-        let settings = self.settings.is_some();
-        let export = self.export.is_some();
-        let upper_modal = quit || conflict || history || shortcuts || details;
-        let lower_modal = upper_modal || label || project || settings;
-        let login = self.session.assistant.login_open();
+        let above_label = above_details || details;
+        let above_project = above_label || self.label_dialog.is_some();
+        let above_settings = above_project || self.project_dialog.is_some();
+        let above_login = above_settings || self.settings.is_some();
+        let above_export = above_login || self.session.assistant.login_open();
+        let above_actions = above_export || self.export.is_some();
 
         if let Some(menu) = &mut self.actions {
-            menu.draw(frame, hover.when(!lower_modal && !login && !export));
+            let hover = dialog_layer(frame, hover, !above_actions);
+            menu.draw(frame, hover);
         }
         if let Some(export) = &mut self.export {
-            export.draw(frame, hover.when(!lower_modal && !login));
+            let hover = dialog_layer(frame, hover, !above_export);
+            export.draw(frame, hover);
+        }
+        if self.session.assistant.login_open() {
+            let hover = dialog_layer(frame, hover, !above_login);
+            // Login occupies the chat pane, including while model choices are loading.
+            frame.render_widget(Clear, assistant);
+            self.draw_assistant(frame, assistant, hover);
         }
         if let Some(settings) = &self.settings {
-            settings.draw(frame, hover.when(!upper_modal && !label && !project));
-        }
-        if let Some(dialog) = &mut self.label_dialog {
-            dialog.draw(frame, hover.when(!upper_modal));
+            let hover = dialog_layer(frame, hover, !above_settings);
+            settings.draw(frame, hover);
         }
         if let Some(dialog) = &mut self.project_dialog {
-            dialog.draw(
-                frame,
-                &self.session.preview,
-                hover.when(!upper_modal && !label),
-            );
+            let hover = dialog_layer(frame, hover, !above_project);
+            dialog.draw(frame, &self.session.preview, hover);
+        }
+        if let Some(dialog) = &mut self.label_dialog {
+            let hover = dialog_layer(frame, hover, !above_label);
+            dialog.draw(frame, hover);
         }
         if details {
-            self.draw_diagnostic_details(
-                frame,
-                hover.when(!quit && !conflict && !history && !shortcuts),
-            );
+            let hover = dialog_layer(frame, hover, !above_details);
+            self.draw_diagnostic_details(frame, hover);
         }
-        self.draw_history_dialog(frame, hover.when(!quit && !conflict));
-        if shortcuts {
-            self.draw_shortcut_help(frame, hover.when(!quit && !conflict && !history));
+        if self.shortcuts_open {
+            let hover = dialog_layer(frame, hover, !above_shortcuts);
+            self.draw_shortcut_help(frame, hover);
+        }
+        if self.session.history.dialog.is_some() {
+            let hover = dialog_layer(frame, hover, !above_history);
+            self.draw_history_dialog(frame, hover);
         }
         if let Some(conflict) = &self.save_conflict {
-            conflict.draw(frame, hover.when(!quit));
+            let hover = dialog_layer(frame, hover, !above_conflict);
+            conflict.draw(frame, hover);
         }
         if let Some(dialog) = &self.quit_dialog {
+            let hover = dialog_layer(frame, hover, true);
             dialog.draw(frame, hover);
         }
     }
@@ -487,12 +506,11 @@ impl App {
             .areas(self.session.assistant.review_area(area))
     }
 
-    pub(super) fn draw_assistant(&mut self, frame: &mut Frame, area: Rect) {
+    fn draw_assistant(&mut self, frame: &mut Frame, area: Rect, hover: Hover) {
         let reviewing = self.session.proposal_review.is_some()
             && !self.session.assistant.login_open()
             && !self.session.assistant.permissions_panel_open()
             && !self.session.assistant.permission_pending();
-        let hover = self.hover.when(!self.overlay_open());
         let can_maximize = self.session.proposal_review.is_none();
         self.session.assistant.draw(
             frame,
@@ -767,6 +785,25 @@ impl App {
             hover.paint(frame, rect);
         }
     }
+}
+
+fn dialog_layer(frame: &mut Frame, hover: Hover, active: bool) -> Hover {
+    if active {
+        for cell in &mut frame.buffer_mut().content {
+            // Leave image commands and Kitty's color-encoded image IDs intact.
+            if matches!(
+                cell.diff_option,
+                CellDiffOption::Skip | CellDiffOption::ForcedWidth(_)
+            ) {
+                continue;
+            }
+
+            cell.fg = theme::modal_backdrop_color(cell.fg);
+            cell.bg = theme::modal_backdrop_color(cell.bg);
+        }
+    }
+
+    hover.when(active)
 }
 
 fn draw_preview_title(
