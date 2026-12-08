@@ -24,7 +24,7 @@ pub const TEAL: Color = Color::Rgb(148, 226, 213);
 pub const ERROR: Color = Color::Rgb(243, 139, 168);
 pub const PANEL_PADDING: u16 = 2;
 
-const MODAL_BACKDROP_BRIGHTNESS_PERCENT: u16 = 75;
+const MODAL_BACKDROP_BRIGHTNESS_PERCENT: u16 = 50;
 
 pub fn modal_backdrop_color(color: Color) -> Color {
     let shade = |channel| (u16::from(channel) * MODAL_BACKDROP_BRIGHTNESS_PERCENT / 100) as u8;
