@@ -236,10 +236,10 @@ impl Preview {
         self.loading_started = Some(Instant::now());
     }
 
-    pub fn draw_loading(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn draw_loading(&mut self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         self.displayed_page = None;
         let started = self.loading_started.get_or_insert_with(Instant::now);
-        Self::draw_loading_at(frame, area, started.elapsed());
+        Self::draw_loading_at(frame, area, started.elapsed(), theme);
     }
 
     pub fn clear(&mut self) {
@@ -762,17 +762,17 @@ impl Preview {
         })
     }
 
-    fn draw_loading_at(frame: &mut Frame, area: Rect, elapsed: Duration) {
+    fn draw_loading_at(frame: &mut Frame, area: Rect, elapsed: Duration, theme: &theme::Theme) {
         frame.render_widget(Clear, area);
         frame.render_widget(
-            Block::default().style(Style::default().bg(theme::PREVIEW)),
+            Block::default().style(Style::default().bg(theme.background)),
             area,
         );
 
         let tick = (elapsed.as_millis() / LOADING_FRAME_MS) as u64;
         let spinner = CircleSpinner::new(tick)
-            .arc_color(theme::LAVENDER)
-            .dim_color(theme::DIVIDER);
+            .arc_color(theme.secondary)
+            .dim_color(theme.divider);
         let (spinner_width, spinner_height) = spinner.char_size();
         let [_, message, _] = Layout::vertical([
             Constraint::Fill(1),
@@ -796,24 +796,34 @@ impl Preview {
         frame.render_widget(
             Paragraph::new("\nLoading PDF…")
                 .centered()
-                .style(theme::muted()),
+                .style(theme.muted()),
             label,
         );
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        self.draw_preview(frame, area, false);
+        self.draw_with_theme(frame, area, &theme::TEXO);
+    }
+
+    pub fn draw_with_theme(&mut self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
+        self.draw_preview(frame, area, false, theme);
     }
 
     /// Keep the last visible image beneath a modal without consuming a new Kitty upload.
-    pub fn draw_cached(&mut self, frame: &mut Frame, area: Rect) {
-        self.draw_preview(frame, area, true);
+    pub fn draw_cached(&mut self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
+        self.draw_preview(frame, area, true, theme);
     }
 
-    fn draw_preview(&mut self, frame: &mut Frame, area: Rect, cached_only: bool) {
+    fn draw_preview(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        cached_only: bool,
+        theme: &theme::Theme,
+    ) {
         self.displayed_page = None;
         frame.render_widget(
-            Block::default().style(Style::default().bg(theme::PREVIEW)),
+            Block::default().style(Style::default().bg(theme.background)),
             area,
         );
         let content = preview_content(area);
@@ -823,7 +833,7 @@ impl Preview {
             let waiting_for_page =
                 self.is_preparing() && (self.loading_started.is_some() || self.image.is_none());
             if waiting_for_page {
-                self.draw_loading(frame, area);
+                self.draw_loading(frame, area, theme);
                 return;
             }
 
@@ -905,7 +915,7 @@ impl Preview {
                 frame.render_widget(
                     Paragraph::new(notice)
                         .centered()
-                        .style(theme::muted())
+                        .style(theme.muted())
                         .wrap(Wrap { trim: false }),
                     message,
                 );

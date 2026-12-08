@@ -2844,7 +2844,9 @@ fn maximize_hover_preserves_the_label_background() -> anyhow::Result<()> {
     let layout = app.workspace_layout(area);
     let button = app.editor_maximize_button(app.editor_text_area(&layout));
     let keycap = Position::new(button.x + 1, button.y);
-    let keycap_width = theme::keycap(&format!("{} u", app.prefix.label())).width() as u16;
+    let keycap_width = theme::TEXO
+        .keycap(&format!("{} u", app.prefix.label()))
+        .width() as u16;
     let label = Position::new(button.x + keycap_width + 1, button.y);
 
     terminal.draw(|frame| app.draw(frame))?;
@@ -2867,7 +2869,7 @@ fn maximize_hover_preserves_the_label_background() -> anyhow::Result<()> {
         assert_ne!(hovered[keycap].bg, keycap_before.bg);
         assert_eq!(hovered[keycap].fg, keycap_before.fg);
         assert_eq!(hovered[label].bg, label_before.bg);
-        assert_eq!(hovered[label].fg, theme::TEXT);
+        assert_eq!(hovered[label].fg, theme::TEXO.foreground);
     }
 
     Ok(())
@@ -2888,7 +2890,9 @@ fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> any
 
     terminal.draw(|frame| app.draw(frame))?;
     let original = terminal.backend().buffer()[settings].clone();
-    let keycap_width = texo::theme::keycap(&format!("{} s", app.prefix.label())).width() as u16;
+    let keycap_width = theme::TEXO
+        .keycap(&format!("{} s", app.prefix.label()))
+        .width() as u16;
     let label = Position::new(settings.x + keycap_width + 1, settings.y);
     let original_label = terminal.backend().buffer()[label].clone();
     pane_mouse(
@@ -2904,7 +2908,7 @@ fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> any
     assert_ne!(buffer[settings].bg, original.bg);
     assert_eq!(buffer[settings].fg, original.fg);
     assert_eq!(buffer[label].bg, original_label.bg);
-    assert_eq!(buffer[label].fg, texo::theme::TEXT);
+    assert_eq!(buffer[label].fg, theme::TEXO.foreground);
     assert!(app.settings.is_none());
     assert!(app.focus == Focus::Editor);
 

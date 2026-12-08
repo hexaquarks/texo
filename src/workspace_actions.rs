@@ -38,6 +38,8 @@ impl App {
         );
         dialog.editor_preferences = self.editor_preferences;
         dialog.original_preferences = self.editor_preferences;
+        dialog.theme = self.saved_theme;
+        dialog.original_theme = self.saved_theme;
         self.settings = Some(dialog);
     }
 
@@ -126,6 +128,7 @@ impl App {
         settings.resume_folder = Some(root.clone());
         if !dialog.reload_folder {
             settings.editor = self.editor_preferences;
+            settings.theme = self.saved_theme;
         }
         let save = !dialog.reload_folder;
         if self.projects.root().canonicalize()? == root {
@@ -158,6 +161,7 @@ impl App {
         if save {
             settings.resume_folder = Some(root.clone());
             settings.editor = self.editor_preferences;
+            settings.theme = self.saved_theme;
         } else {
             let configured = settings
                 .resume_folder
@@ -217,8 +221,10 @@ impl App {
         let preferences = dialog.editor_preferences;
         let mut settings = Settings::load(&self.settings_path)?;
         settings.editor = preferences;
+        settings.theme = dialog.theme;
         settings.save(&self.settings_path)?;
         self.apply_editor_preferences(preferences);
+        self.saved_theme = settings.theme;
         self.settings = None;
         Ok(())
     }
@@ -239,6 +245,7 @@ impl App {
         replacement.layout_state_path = self.layout_state_path.clone();
         replacement.prefix = prefix;
         replacement.apply_editor_preferences(settings.editor);
+        replacement.saved_theme = settings.theme;
         Ok(replacement)
     }
 
@@ -262,6 +269,7 @@ impl App {
             }
             self.prefix = prefix;
             self.apply_editor_preferences(settings.editor);
+            self.saved_theme = settings.theme;
             self.settings = None;
             return Ok(());
         }
@@ -286,6 +294,7 @@ impl App {
     }
 
     pub(super) fn open_export(&mut self) {
+        let theme = self.theme();
         if let Err(error) = self.ensure_export_ready() {
             self.session.status = error.to_string();
             return;
@@ -293,7 +302,7 @@ impl App {
 
         let document = &self.session.editor.path;
         let project = self.projects.project_for(document);
-        let mut dialog = ExportDialog::new(document, project);
+        let mut dialog = ExportDialog::new(document, project, theme);
 
         if let Some(project) = project {
             dialog.context = format!(
@@ -430,6 +439,7 @@ impl App {
     }
 
     pub(super) fn open_project_dialog(&mut self, action: Action) {
+        let theme = self.theme();
         let active = self.projects.project_for(&self.session.editor.path);
         if active.is_none()
             && !matches!(
@@ -451,6 +461,7 @@ impl App {
                 .loose_files
                 .first()
                 .map(PathBuf::as_path),
+            theme,
         );
         if matches!(action, Action::ReloadSource) {
             dialog.losses = self.reload_losses();

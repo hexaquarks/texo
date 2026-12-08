@@ -136,7 +136,7 @@ fn an_inline_prompt_names_the_scope_and_defaults_to_deny() -> Result<()> {
                 Paragraph::new("Editor remains visible"),
                 Rect::new(0, 5, 40, 1),
             );
-            dialog.draw(frame, chat, true, Default::default());
+            dialog.draw(frame, chat, true, Default::default(), &texo::theme::TEXO);
         })?;
 
         let buffer = terminal.backend().buffer();

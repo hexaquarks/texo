@@ -293,9 +293,12 @@ fn hovered_link_highlights_the_clickable_label_without_tinting_the_transcript() 
         .draw(|frame| {
             assistant.draw_history(frame, frame.area());
             let pointer = Position::new(first_link_cell.x + 1, first_link_cell.y);
-            assistant
-                .transcript
-                .paint_hovered_link(frame, &assistant.messages, Hover::at(pointer));
+            assistant.transcript.paint_hovered_link(
+                frame,
+                &assistant.messages,
+                Hover::at(pointer),
+                &texo::theme::TEXO,
+            );
         })
         .unwrap();
 

@@ -4,6 +4,30 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ARTIFACTS, RESUME, createResume, documentPath, paste, prefix, replaceField, withTexo } from './helpers.mjs';
 
+test('theme selection previews, cancels, and persists only with Apply changes', async () => {
+    await withTexo('settings-theme', async ({ terminal, root, restart }) => {
+        const config = join(root, 'config/texo/config.toml');
+
+        await prefix(terminal, 's');
+        await terminal.getByText('Texo ▾', { whitespace: 'exact' }).click();
+        await terminal.getByText('Dracula').click();
+        await terminal.getByText('Dracula').expect();
+        await assert.rejects(readFile(config), { code: 'ENOENT' });
+        await terminal.press('Escape');
+
+        await prefix(terminal, 's');
+        await terminal.getByText('Texo ▾', { whitespace: 'exact' }).expect();
+        await terminal.press('Tab', 'Tab', 'Enter', 'End', 'Enter');
+        await terminal.getByText('Nord').expect();
+        await terminal.getByText('Apply changes').click();
+        assert.match(await readFile(config, 'utf8'), /theme = "nord"/);
+
+        await restart();
+        await prefix(terminal, 's');
+        await terminal.getByText('Nord').expect();
+    }, { env: { NO_COLOR: '' } });
+});
+
 test('grouped preferences stage toggles and protect work across apply and cancel', async () => {
     await withTexo('grouped-settings', async ({ terminal, root, workspace }) => {
         await createResume(terminal, 'Preferences');

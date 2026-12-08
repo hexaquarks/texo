@@ -2,11 +2,9 @@ use ratatui::{
     Frame,
     crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     layout::{Constraint, Layout, Margin, Position, Rect},
-    style::Style,
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
-use texo::theme;
 
 use super::App;
 
@@ -73,6 +71,7 @@ impl App {
     }
 
     fn shortcut_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let theme = self.theme();
         let query = self.shortcut_query.to_lowercase();
         let key_width = KEY_COLUMN_WIDTH.min(usize::from(width / 2));
         let mut lines = Vec::new();
@@ -89,20 +88,20 @@ impl App {
                 if !lines.is_empty() {
                     lines.push(Line::default());
                 }
-                lines.push(Line::styled(group, theme::dialog_title()));
+                lines.push(Line::styled(group, theme.dialog_title()));
                 previous_group = group;
             }
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{shortcut:<key_width$}"),
-                    Style::default().fg(theme::LAVENDER),
+                    theme.on(theme.secondary, theme.elevated),
                 ),
                 Span::raw(label),
             ]));
         }
 
         if lines.is_empty() {
-            lines.push(Line::styled("No matching shortcuts", theme::muted()));
+            lines.push(Line::styled("No matching shortcuts", theme.muted()));
         }
         lines
     }
@@ -216,21 +215,22 @@ impl App {
     }
 
     pub(super) fn draw_shortcut_help(&self, frame: &mut Frame, hover: crate::hover::Hover) {
+        let theme = self.theme();
         let area = self.shortcut_modal_area(frame.area());
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(theme::dialog_title())
-            .style(theme::dialog());
+            .border_style(theme.dialog_title())
+            .style(theme.dialog());
         let [title, prefix, search, _, content, _, footer] = self.shortcut_layout(area);
 
         frame.render_widget(Clear, area);
         frame.render_widget(block, area);
         frame.render_widget(
-            Paragraph::new("Keybindings").style(theme::dialog_title()),
+            Paragraph::new("Keybindings").style(theme.dialog_title()),
             title,
         );
         frame.render_widget(
-            Paragraph::new(format!("Prefix: {}", self.prefix.label())).style(theme::muted()),
+            Paragraph::new(format!("Prefix: {}", self.prefix.label())).style(theme.muted()),
             prefix,
         );
         let search_text = if self.shortcut_searching || !self.shortcut_query.is_empty() {
@@ -238,8 +238,8 @@ impl App {
         } else {
             "/ Search commands or shortcuts".into()
         };
-        frame.render_widget(Paragraph::new(search_text).style(theme::muted()), search);
-        hover.paint(frame, search);
+        frame.render_widget(Paragraph::new(search_text).style(theme.muted()), search);
+        hover.paint(frame, search, theme);
 
         let limit = self.shortcut_scroll_limit(frame.area());
         let scroll = self.shortcut_scroll.min(limit);
@@ -252,7 +252,7 @@ impl App {
         } else {
             "/ Search · ↑/↓ Scroll · Esc Close"
         };
-        frame.render_widget(Paragraph::new(hint).style(theme::muted()), footer);
+        frame.render_widget(Paragraph::new(hint).style(theme.muted()), footer);
 
         if limit > 0 {
             let mut state = ScrollbarState::new(limit + 1).position(scroll);

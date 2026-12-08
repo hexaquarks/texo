@@ -5,7 +5,6 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
-use texo::theme;
 
 use super::App;
 
@@ -101,6 +100,7 @@ impl App {
     }
 
     pub(super) fn draw_diagnostic_details(&self, frame: &mut Frame, hover: crate::hover::Hover) {
+        let theme = self.theme();
         let area = Self::diagnostic_modal_area(frame.area());
         let limit = self.diagnostic_scroll_limit(frame.area());
         let scroll = self.session.diagnostic_scroll.min(limit);
@@ -108,12 +108,12 @@ impl App {
             .borders(Borders::ALL)
             .title(" Error details ")
             .title_bottom(" Esc Close · ↑/↓ or wheel Scroll · PgUp/PgDn ")
-            .border_style(theme::dialog_title());
+            .border_style(theme.dialog_title());
         frame.render_widget(Clear, area);
         frame.render_widget(
             Paragraph::new(self.diagnostic_lines(area.width.saturating_sub(2)))
                 .block(block)
-                .style(theme::dialog())
+                .style(theme.dialog())
                 .scroll((scroll, 0)),
             area,
         );
@@ -124,7 +124,7 @@ impl App {
             area.width,
             area.height.min(1),
         );
-        hover.paint(frame, close);
+        hover.paint(frame, close, theme);
 
         if limit > 0 {
             let mut scrollbar =

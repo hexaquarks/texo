@@ -147,19 +147,21 @@ impl TemplateGallery {
         frame: &mut Frame,
         document_preview: &Preview,
         hover: crate::hover::Hover,
+        theme: &theme::Theme,
     ) {
         let layout = Self::layout(frame.area());
         layout.draw_with_help(
             frame,
             "New resume · Templates",
             &[("↑ ↓", "Browse"), ("Enter", "Choose"), ("Esc", "Cancel")],
+            theme,
         );
 
         let (list, preview) = Self::content_areas(layout.body);
         let [blank, templates @ ..] = TEMPLATES else {
             return;
         };
-        let heading = theme::muted().add_modifier(Modifier::BOLD);
+        let heading = theme.muted().add_modifier(Modifier::BOLD);
         let mut items = vec![
             ListItem::new("Start from scratch").style(heading),
             ListItem::new(blank.name),
@@ -178,25 +180,39 @@ impl TemplateGallery {
 
         frame.render_stateful_widget(
             List::new(items).highlight_symbol("› ").highlight_style(
-                theme::dialog_title()
-                    .bg(theme::SELECTION)
+                theme
+                    .dialog_title()
+                    .bg(theme.selection)
                     .add_modifier(Modifier::BOLD),
             ),
             list,
             &mut self.selection,
         );
-        self.draw_preview(frame, preview, document_preview);
-        buttons(frame, layout.buttons, ACTION, ButtonFocus::Action, false);
-        hover.paint_each(frame, layout.buttons);
+        self.draw_preview(frame, preview, document_preview, theme);
+        buttons(
+            frame,
+            layout.buttons,
+            ACTION,
+            ButtonFocus::Action,
+            false,
+            theme,
+        );
+        hover.paint_each(frame, layout.buttons, theme);
         if let Some(position) = hover.position().filter(|&position| list.contains(position)) {
             let row = self.selection.offset() + usize::from(position.y - list.y);
             hover
                 .when(template_index_at_row(row).is_some())
-                .row(frame, list);
+                .row(frame, list, theme);
         }
     }
 
-    fn draw_preview(&mut self, frame: &mut Frame, area: Rect, preview: &Preview) {
+    fn draw_preview(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        preview: &Preview,
+        theme: &theme::Theme,
+    ) {
         self.prepare_thumbnails(area, preview);
 
         let template = self.selected();
@@ -206,7 +222,7 @@ impl TemplateGallery {
                 self.selected_index() + 1,
                 TEMPLATES.len()
             ),
-            theme::muted(),
+            theme.muted(),
         );
         let [title_area, description, image_area] = preview_areas(template, area);
         frame.render_widget(Paragraph::new(title), title_area);
@@ -216,11 +232,11 @@ impl TemplateGallery {
         );
 
         if let Some(image_area) = thumbnail_area(image_area) {
-            self.draw_thumbnail(frame, image_area);
+            self.draw_thumbnail(frame, image_area, theme);
         }
     }
 
-    fn draw_thumbnail(&mut self, frame: &mut Frame, area: Rect) {
+    fn draw_thumbnail(&mut self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         let index = self.selected_index();
         let message = match self.thumbnails[index].as_mut() {
             Some(Ok(image)) => {
@@ -234,7 +250,7 @@ impl TemplateGallery {
             None => "Loading preview…",
         };
         frame.render_widget(
-            Paragraph::new(message).centered().style(theme::muted()),
+            Paragraph::new(message).centered().style(theme.muted()),
             area,
         );
     }

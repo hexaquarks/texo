@@ -167,7 +167,7 @@ fn loading_state_replaces_previous_content_and_animates() -> anyhow::Result<()> 
     for elapsed in [Duration::ZERO, Duration::from_millis(150)] {
         terminal.draw(|frame| {
             frame.render_widget(Paragraph::new("Previous PDF"), frame.area());
-            Preview::draw_loading_at(frame, frame.area(), elapsed);
+            Preview::draw_loading_at(frame, frame.area(), elapsed, &crate::theme::TEXO);
         })?;
         let text: String = terminal
             .backend()
@@ -199,7 +199,7 @@ fn loading_continues_until_the_replacement_image_is_ready() -> anyhow::Result<()
 
     preview.begin_loading();
     let started = preview.loading_started;
-    terminal.draw(|frame| preview.draw_loading(frame, area))?;
+    terminal.draw(|frame| preview.draw_loading(frame, area, &crate::theme::TEXO))?;
 
     // Hold encoding pending so the compilation-to-image handoff is deterministic.
     preview.set_source(Some(patterned_page(200, 120)));
@@ -743,7 +743,7 @@ fn a_cached_native_page_stays_inside_a_resized_pane() -> anyhow::Result<()> {
     for (width, height) in [(12, 6), (2, 2), (60, 30)] {
         terminal.backend_mut().resize(width, height);
         terminal.resize(Rect::new(0, 0, width, height))?;
-        terminal.draw(|frame| preview.draw_cached(frame, frame.area()))?;
+        terminal.draw(|frame| preview.draw_cached(frame, frame.area(), &crate::theme::TEXO))?;
         assert!(
             preview.pending.is_none(),
             "A modal must not consume a new upload"

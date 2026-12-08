@@ -1,16 +1,9 @@
 use ratatui::{
     Frame,
     layout::{Position, Rect},
-    style::Color,
+    style::Modifier,
 };
 use texo::theme;
-
-const HOVER_BACKGROUND: Color = Color::Rgb(54, 61, 83);
-const HOVER_KEYCAP: Color = Color::Rgb(51, 54, 64);
-const HOVER_ACCENT: Color = Color::Rgb(154, 192, 252);
-const HOVER_GREEN: Color = Color::Rgb(180, 235, 175);
-const HOVER_LAVENDER: Color = Color::Rgb(215, 183, 251);
-const HOVER_ERROR: Color = Color::Rgb(248, 157, 181);
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Hover(Option<Position>);
@@ -33,7 +26,7 @@ impl Hover {
             .is_some_and(|position| area.contains(position))
     }
 
-    pub(crate) fn paint(self, frame: &mut Frame, area: Rect) {
+    pub(crate) fn paint(self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         if !self.contains(area) {
             return;
         }
@@ -41,21 +34,33 @@ impl Hover {
         let buffer = frame.buffer_mut();
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
-            // Keep the fill hue that identifies buttons and selected controls.
-            cell.bg = match cell.bg {
-                theme::ACCENT => HOVER_ACCENT,
-                theme::GREEN => HOVER_GREEN,
-                theme::LAVENDER => HOVER_LAVENDER,
-                theme::ERROR => HOVER_ERROR,
-                _ => HOVER_BACKGROUND,
+            // Keep the selected hue on filled actions and underline when the hover
+            // surface matches the current fill.
+            let background = if cell.bg == theme.primary {
+                theme.hover_primary
+            } else if cell.bg == theme.success {
+                theme.hover_success
+            } else if cell.bg == theme.secondary {
+                theme.hover_secondary
+            } else if cell.bg == theme.error {
+                theme.hover_error
+            } else {
+                theme.hover
             };
-            if cell.fg == theme::MUTED {
-                cell.fg = theme::TEXT;
+
+            if background == cell.bg {
+                cell.modifier.toggle(Modifier::ITALIC);
             }
+
+            cell.bg = background;
+            if cell.fg == theme.subdued {
+                cell.fg = theme.foreground;
+            }
+            cell.fg = theme.ink(cell.fg, cell.bg);
         }
     }
 
-    pub(crate) fn paint_shortcut(self, frame: &mut Frame, area: Rect) {
+    pub(crate) fn paint_shortcut(self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         if !self.contains(area) {
             return;
         }
@@ -63,21 +68,39 @@ impl Hover {
         let buffer = frame.buffer_mut();
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
-            if cell.bg == theme::KEYCAP {
-                cell.bg = HOVER_KEYCAP;
-            } else if cell.fg == theme::MUTED {
-                cell.fg = theme::TEXT;
+            if cell.bg == theme.keycap {
+                if cell.bg == theme.hover_keycap {
+                    cell.modifier.toggle(Modifier::ITALIC);
+                }
+                cell.bg = theme.hover_keycap;
+                cell.fg = theme.ink(cell.fg, cell.bg);
+            } else if cell.fg == theme.subdued && cell.fg != theme.foreground {
+                cell.fg = theme.foreground;
+            } else {
+                cell.modifier.toggle(Modifier::UNDERLINED);
             }
         }
     }
 
-    pub(crate) fn paint_each(self, frame: &mut Frame, areas: impl IntoIterator<Item = Rect>) {
+    pub(crate) fn paint_each(
+        self,
+        frame: &mut Frame,
+        areas: impl IntoIterator<Item = Rect>,
+        theme: &theme::Theme,
+    ) {
         for area in areas {
-            self.paint(frame, area);
+            self.paint(frame, area, theme);
         }
     }
 
-    pub(crate) fn rows(self, frame: &mut Frame, area: Rect, offset: usize, count: usize) {
+    pub(crate) fn rows(
+        self,
+        frame: &mut Frame,
+        area: Rect,
+        offset: usize,
+        count: usize,
+        theme: &theme::Theme,
+    ) {
         let visible = count.saturating_sub(offset).min(usize::from(area.height));
         self.row(
             frame,
@@ -85,12 +108,64 @@ impl Hover {
                 height: visible as u16,
                 ..area
             },
+            theme,
         );
     }
 
-    pub(crate) fn row(self, frame: &mut Frame, area: Rect) {
+    pub(crate) fn row(self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         if let Some(position) = self.position().filter(|&position| area.contains(position)) {
-            self.paint(frame, Rect::new(area.x, position.y, area.width, 1));
+            self.paint(frame, Rect::new(area.x, position.y, area.width, 1), theme);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend, widgets::Paragraph};
+
+    use super::*;
+    use texo::theme::ThemeName;
+
+    #[test]
+    fn both_hover_painters_visibly_change_the_interactive_cells_in_every_theme()
+    -> anyhow::Result<()> {
+        let mut terminal = Terminal::new(TestBackend::new(3, 1))?;
+        for name in ThemeName::ALL {
+            let theme = name.palette();
+            let choice = Rect::new(0, 0, 1, 1);
+            let shortcut = Rect::new(1, 0, 1, 1);
+            let focused = Rect::new(2, 0, 1, 1);
+            let draw = |frame: &mut Frame, hovered: bool| {
+                frame.render_widget(
+                    Paragraph::new("X").style(theme.dialog().bg(theme.selection)),
+                    choice,
+                );
+                frame.render_widget(
+                    Paragraph::new("X").style(theme.text().bg(theme.keycap)),
+                    shortcut,
+                );
+                frame.render_widget(
+                    Paragraph::new("X").style(theme.filled(theme.primary)),
+                    focused,
+                );
+
+                if hovered {
+                    Hover::at(Position::new(choice.x, choice.y)).paint(frame, choice, theme);
+                    Hover::at(Position::new(shortcut.x, shortcut.y))
+                        .paint_shortcut(frame, shortcut, theme);
+                    Hover::at(Position::new(focused.x, focused.y)).paint(frame, focused, theme);
+                }
+            };
+
+            terminal.draw(|frame| draw(frame, false))?;
+            let initial = terminal.backend().buffer().content().to_vec();
+            terminal.draw(|frame| draw(frame, true))?;
+            let hovered = terminal.backend().buffer().content();
+
+            for (index, (before, after)) in initial.iter().zip(hovered).enumerate() {
+                assert_ne!(before, after, "{} hover at column {index}", name.label());
+            }
+        }
+        Ok(())
     }
 }

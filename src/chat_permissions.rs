@@ -85,10 +85,10 @@ impl PermissionsPanel {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover, theme: &theme::Theme) {
         match self {
-            Self::Mode(picker) => picker.draw(frame, area, hover),
-            Self::Saved { grants, .. } => grants.draw(frame, area, hover),
+            Self::Mode(picker) => picker.draw(frame, area, hover, theme),
+            Self::Saved { grants, .. } => grants.draw(frame, area, hover, theme),
         }
     }
 }
@@ -195,7 +195,7 @@ impl ChatPermissions {
         start..self.grants.len().min(start + rows)
     }
 
-    fn detail_lines(&self, width: u16) -> Vec<Line<'static>> {
+    fn detail_lines(&self, width: u16, theme: &theme::Theme) -> Vec<Line<'static>> {
         let Some(grant) = self.grants.get(self.selected).filter(|_| width > 0) else {
             return Vec::new();
         };
@@ -220,7 +220,7 @@ impl ChatPermissions {
                     && let Some(value) = line.strip_prefix(label)
                 {
                     lines.push(Line::from(vec![
-                        Span::styled(label, theme::muted()),
+                        Span::styled(label, theme.muted()),
                         Span::raw(value.to_owned()),
                     ]));
                 } else {
@@ -233,7 +233,10 @@ impl ChatPermissions {
 
     fn scroll_details(&mut self, area: Rect, forward: bool) {
         let page = usize::from(area.height);
-        let max_offset = self.detail_lines(area.width).len().saturating_sub(page);
+        let max_offset = self
+            .detail_lines(area.width, &theme::TEXO)
+            .len()
+            .saturating_sub(page);
         let offset = self.detail_offset.min(max_offset);
         self.detail_offset = if forward {
             (offset + page).min(max_offset)
@@ -242,10 +245,10 @@ impl ChatPermissions {
         };
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover, theme: &theme::Theme) {
         let layout = PermissionLayout::new(area, self.grants.len());
         frame.render_widget(
-            Paragraph::new("Remembered file permissions").style(theme::pane_title(true)),
+            Paragraph::new("Remembered file permissions").style(theme.pane_title(true)),
             layout.heading,
         );
 
@@ -258,24 +261,30 @@ impl ChatPermissions {
             }
             false
         } else {
-            self.draw_grants(frame, &layout, hover)
+            self.draw_grants(frame, &layout, hover, theme)
         };
 
         let (message, color) = if self.error.is_empty() {
-            (&self.notice, theme::GREEN)
+            (&self.notice, theme.success)
         } else {
-            (&self.error, theme::ERROR)
+            (&self.error, theme.error)
         };
         frame.render_widget(
             Paragraph::new(message.as_str())
-                .style(theme::text().fg(color))
+                .style(theme.on(color, theme.background))
                 .wrap(Wrap { trim: true }),
             layout.status,
         );
-        self.draw_footer(frame, &layout, details_scroll, hover);
+        self.draw_footer(frame, &layout, details_scroll, hover, theme);
     }
 
-    fn draw_grants(&self, frame: &mut Frame, layout: &PermissionLayout, hover: Hover) -> bool {
+    fn draw_grants(
+        &self,
+        frame: &mut Frame,
+        layout: &PermissionLayout,
+        hover: Hover,
+        theme: &theme::Theme,
+    ) -> bool {
         let entries = self.visible_grants(layout.list).map(|index| {
             let grant = &self.grants[index];
             let operation = match grant.operation() {
@@ -287,9 +296,9 @@ impl ChatPermissions {
                 .file_name()
                 .unwrap_or_else(|| grant.path().as_os_str());
             let style = if index == self.selected {
-                theme::text().fg(theme::BACKGROUND).bg(theme::ACCENT)
+                theme.filled(theme.primary)
             } else {
-                theme::text()
+                theme.text()
             };
 
             let text = format!("{operation:<11} {name:?}");
@@ -302,10 +311,11 @@ impl ChatPermissions {
             hover.paint(
                 frame,
                 Rect::new(layout.list.x, layout.list.y + row, layout.list.width, 1),
+                theme,
             );
         }
 
-        let mut lines = self.detail_lines(layout.details.width);
+        let mut lines = self.detail_lines(layout.details.width, theme);
         let visible_rows = usize::from(layout.details.height);
         let max_offset = lines.len().saturating_sub(visible_rows);
         let offset = self.detail_offset.min(max_offset);
@@ -320,6 +330,7 @@ impl ChatPermissions {
         layout: &PermissionLayout,
         details_scroll: bool,
         hover: Hover,
+        theme: &theme::Theme,
     ) {
         let mut hints = vec![("Esc", "Back")];
         let optional_hints = [
@@ -329,21 +340,21 @@ impl ChatPermissions {
         let hints_width = usize::from(layout.hints.width);
         for hint in optional_hints.into_iter().flatten() {
             hints.push(hint);
-            if theme::shortcuts(&hints).width() > hints_width {
+            if theme.shortcuts(&hints).width() > hints_width {
                 hints.pop();
             }
         }
 
-        frame.render_widget(Paragraph::new(theme::shortcuts(&hints)), layout.hints);
+        frame.render_widget(Paragraph::new(theme.shortcuts(&hints)), layout.hints);
         if !self.grants.is_empty() {
-            let label = Line::from(vec![Span::raw(" Revoke "), theme::keycap("Del")]);
+            let label = Line::from(vec![Span::raw(" Revoke "), theme.keycap("Del")]);
             frame.render_widget(
                 Paragraph::new(label)
                     .alignment(Alignment::Center)
-                    .style(theme::text().bg(theme::SELECTION)),
+                    .style(theme.text().bg(theme.selection)),
                 layout.revoke,
             );
-            hover.paint(frame, layout.revoke);
+            hover.paint(frame, layout.revoke, theme);
         }
     }
 }

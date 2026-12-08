@@ -223,9 +223,10 @@ impl PathCompletion {
         title: &str,
         focused: bool,
         hover: crate::hover::Hover,
+        theme: &theme::Theme,
     ) {
         if !focused {
-            layout.draw(frame, title);
+            layout.draw(frame, title, theme);
             return;
         }
 
@@ -239,6 +240,7 @@ impl PathCompletion {
                     ("Enter", "activate"),
                     ("Esc", "cancel"),
                 ],
+                theme,
             );
             return;
         }
@@ -254,17 +256,18 @@ impl PathCompletion {
                 }
             }
         };
-        layout.draw_with_help(frame, title, bindings);
-        self.draw_choices(frame, area);
+        layout.draw_with_help(frame, title, bindings, theme);
+        self.draw_choices(frame, area, theme);
         hover.rows(
             frame,
             area,
             self.first_visible(area.height),
             self.choices.len(),
+            theme,
         );
     }
 
-    fn draw_choices(&self, frame: &mut Frame, area: Rect) {
+    fn draw_choices(&self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         let first = self.first_visible(area.height);
         let visible = self.choices[first..].iter().take(usize::from(area.height));
         let label_width = area.width.saturating_sub(PATH_CHOICE_MARKER_WIDTH);
@@ -272,12 +275,9 @@ impl PathCompletion {
         for (row, choice) in visible.enumerate() {
             let selected = self.selected == Some(first + row);
             let (marker, style) = if selected {
-                (
-                    " › ",
-                    theme::dialog().fg(theme::ACCENT).bg(theme::SELECTION),
-                )
+                (" › ", theme.on(theme.primary, theme.selection))
             } else {
-                ("   ", theme::dialog())
+                ("   ", theme.dialog())
             };
 
             let label = choice_label(choice, label_width);

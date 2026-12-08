@@ -54,14 +54,14 @@ impl HistoricalView {
         self.build.as_ref().map(|build| build.pdf_path.as_path())
     }
 
-    fn source_lines(&self) -> Vec<Line<'static>> {
+    fn source_lines(&self, theme: &theme::Theme) -> Vec<Line<'static>> {
         self.revision
             .source
             .lines()
             .enumerate()
             .map(|(index, line)| {
                 Line::from(vec![
-                    Span::styled(format!("{:>4} ", index + 1), theme::muted()),
+                    Span::styled(format!("{:>4} ", index + 1), theme.muted()),
                     Span::raw(line.to_owned()),
                 ])
             })
@@ -238,6 +238,7 @@ impl App {
     }
 
     pub(super) fn handle_historical_source_key(&mut self, key: KeyEvent) {
+        let theme = self.theme();
         if key.code == KeyCode::Char('m') && key.modifiers.is_empty() {
             if let Some(view) = &self.session.history.view {
                 let index = self
@@ -273,7 +274,7 @@ impl App {
             _ => {}
         }
 
-        let lines = view.source_lines();
+        let lines = view.source_lines(theme);
         let last_row = u16::try_from(lines.len().saturating_sub(1)).unwrap_or(u16::MAX);
         let last_column = lines.iter().map(Line::width).max().unwrap_or(0);
         view.scroll.0 = view.scroll.0.min(last_row);
@@ -396,8 +397,9 @@ impl App {
     }
 
     pub(super) fn draw_history_sidebar(&mut self, frame: &mut Frame, area: Rect) {
+        let theme = self.theme();
         frame.render_widget(Clear, area);
-        frame.render_widget(Block::default().style(theme::text()), area);
+        frame.render_widget(Block::default().style(theme.text()), area);
         let inner = area.inner(Margin::new(1, 1));
         let filename = self
             .session
@@ -416,9 +418,9 @@ impl App {
         ])
         .areas(header);
         frame.render_widget(
-            Paragraph::new("History").style(theme::pane_title(
-                self.focus == Focus::Projects && self.projects.history_focused,
-            )),
+            Paragraph::new("History").style(
+                theme.pane_title(self.focus == Focus::Projects && self.projects.history_focused),
+            ),
             title,
         );
         frame.render_widget(
@@ -427,7 +429,7 @@ impl App {
                 filename_area.width,
             ))
             .alignment(Alignment::Right)
-            .style(theme::muted()),
+            .style(theme.muted()),
             filename_area,
         );
         if self.session.empty_workspace {
@@ -438,9 +440,9 @@ impl App {
         let [working, entries, error_area] = self.history_entry_areas(content);
         let selected = self.session.history.selection.selected().unwrap_or(0);
         let working_style = if selected == 0 && !self.session.show_proposed {
-            theme::text().bg(theme::SELECTION)
+            theme.text().bg(theme.selection)
         } else {
-            theme::text()
+            theme.text()
         };
         let working_status = if self.session.proposal_review.is_some() {
             if self.session.show_proposed {
@@ -456,7 +458,7 @@ impl App {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from("Working copy"),
-                Line::styled(working_status, theme::muted()),
+                Line::styled(working_status, theme.muted()),
             ])
             .style(working_style),
             working,
@@ -490,21 +492,21 @@ impl App {
                     },
                 );
 
-                ListItem::new(vec![Line::from(label), Line::styled(date, theme::muted())])
+                ListItem::new(vec![Line::from(label), Line::styled(date, theme.muted())])
             });
         // Keep the working copy outside the scrolling list so it always remains reachable.
         let mut state = ListState::default()
             .with_selected(selected.checked_sub(1))
             .with_offset(self.session.history.selection.offset());
         frame.render_stateful_widget(
-            List::new(items).highlight_style(theme::text().bg(theme::SELECTION)),
+            List::new(items).highlight_style(theme.text().bg(theme.selection)),
             entries,
             &mut state,
         );
         *self.session.history.selection.offset_mut() = state.offset();
 
         let hover = self.workspace_hover();
-        hover.paint(frame, working);
+        hover.paint(frame, working, theme);
         if let Some(position) = hover.position()
             && let Some((_, row)) = revision_at(entries, position, state.offset(), count)
         {
@@ -513,12 +515,12 @@ impl App {
                 width: row.width - 1,
                 ..row
             };
-            hover.paint_each(frame, [revision, menu]);
+            hover.paint_each(frame, [revision, menu], theme);
         }
 
         if let Some(error) = &self.session.history.error {
             frame.render_widget(
-                Paragraph::new(error.as_str()).style(theme::muted()),
+                Paragraph::new(error.as_str()).style(theme.muted()),
                 error_area,
             );
         }
@@ -600,6 +602,7 @@ impl App {
     }
 
     pub(super) fn draw_historical_source(&self, frame: &mut Frame, area: Rect) {
+        let theme = self.theme();
         let Some(view) = &self.session.history.view else {
             return;
         };
@@ -613,16 +616,17 @@ impl App {
         let subtitle = "m Actions · Esc Working copy";
         frame.render_widget(
             Paragraph::new(vec![
-                Line::styled(label, theme::dialog_title()),
-                Line::styled(subtitle, theme::muted()),
+                Line::styled(label, theme.dialog_title()),
+                Line::styled(subtitle, theme.muted()),
             ]),
             title,
         );
-        let lines = view.source_lines();
+        let lines = view.source_lines(theme);
         frame.render_widget(Paragraph::new(lines).scroll(view.scroll), body);
     }
 
     pub(super) fn draw_history_pdf(&mut self, frame: &mut Frame, area: Rect) {
+        let theme = self.theme();
         let overlay = self.overlay_open();
         let Some(view) = &mut self.session.history.view else {
             return;
@@ -638,36 +642,37 @@ impl App {
             frame.render_widget(
                 Paragraph::new(format!("Historical build failed\n{error}"))
                     .wrap(Wrap { trim: false })
-                    .style(theme::muted()),
+                    .style(theme.muted()),
                 body,
             );
         } else if view.job.is_some() {
-            view.preview.draw_loading(frame, body);
+            view.preview.draw_loading(frame, body, theme);
         } else if view.preview.uses_basic_rendering() {
             self.draw_basic_preview(frame, body, overlay);
         } else if overlay {
-            view.preview.draw_cached(frame, body);
+            view.preview.draw_cached(frame, body, theme);
         } else {
-            view.preview.draw(frame, body);
+            view.preview.draw_with_theme(frame, body, theme);
         }
         let heading = if let Some(destination) = self.hovered_pdf_link() {
             let label = crate::projects::sidebar_text(destination, title.width);
-            Line::styled(label, super::workspace_view::pdf_link_style())
+            Line::styled(label, super::workspace_view::pdf_link_style(theme))
         } else {
-            Line::styled(label, theme::pane_title(true))
+            Line::styled(label, theme.pane_title(true))
         };
         frame.render_widget(
             Paragraph::new(vec![
                 heading,
-                Line::styled("Current dependencies · source history only", theme::muted()),
+                Line::styled("Current dependencies · source history only", theme.muted()),
             ]),
             title,
         );
     }
 
     pub(super) fn draw_history_dialog(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
+        let theme = self.theme();
         if let Some(HistoryDialog::Menu(menu)) = &mut self.session.history.dialog {
-            menu.draw(frame, hover);
+            menu.draw(frame, hover, theme);
             return;
         }
         let Some(dialog) = &self.session.history.dialog else {
@@ -691,7 +696,7 @@ impl App {
         let block = Block::default()
             .borders(Borders::ALL)
             .title(title)
-            .style(theme::dialog());
+            .style(theme.dialog());
         let inner = block.inner(area).inner(Margin::new(1, 0));
         frame.render_widget(block, area);
         let [body, error, footer] = Layout::vertical([
@@ -719,11 +724,11 @@ impl App {
         frame.render_widget(
             Paragraph::new(self.session.history.error.as_deref().unwrap_or(""))
                 .wrap(Wrap { trim: false })
-                .style(theme::muted()),
+                .style(theme.muted()),
             error,
         );
         frame.render_widget(
-            Paragraph::new("Enter Confirm · Esc Cancel").style(theme::muted()),
+            Paragraph::new("Enter Confirm · Esc Cancel").style(theme.muted()),
             footer,
         );
     }

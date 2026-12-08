@@ -4,6 +4,60 @@ use crate::render_job::RenderJob;
 use ratatui::{Terminal, backend::TestBackend};
 
 #[test]
+fn theme_preview_recolors_the_workspace_and_cancel_keeps_live_drafts() -> anyhow::Result<()> {
+    use texo::theme::{ThemeName, modal_backdrop_color};
+
+    let (directory, mut app) = application()?;
+    app.settings_path = directory.path().join("config.toml");
+    app.session.editor.text.insert_str(r"\section{Experience}");
+    app.session.assistant.input.insert_str("Keep the draft");
+    let source = app.session.editor.source();
+    let cursor = app.session.editor.text.cursor();
+    let mut terminal = Terminal::new(TestBackend::new(128, 35))?;
+    let screen = terminal.backend().buffer().area;
+
+    let color_at_origin = |terminal: &Terminal<TestBackend>| terminal.backend().buffer()[(0, 0)].bg;
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(
+        color_at_origin(&terminal),
+        ThemeName::Texo.palette().background
+    );
+    app.open_settings();
+    for code in [
+        KeyCode::Tab,
+        KeyCode::Tab,
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+    ] {
+        app.handle_settings_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)), screen);
+    }
+
+    let latte = ThemeName::CatppuccinLatte.palette();
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(
+        color_at_origin(&terminal),
+        modal_backdrop_color(latte.background)
+    );
+    assert!(!app.settings_path.exists());
+
+    app.handle_settings_event(
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        screen,
+    );
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(
+        color_at_origin(&terminal),
+        ThemeName::Texo.palette().background
+    );
+    assert_eq!(app.session.editor.source(), source);
+    assert_eq!(app.session.editor.text.cursor(), cursor);
+    assert_eq!(app.session.assistant.input.lines(), ["Keep the draft"]);
+    Ok(())
+}
+
+#[test]
 fn reload_shortcut_keeps_settings_open_for_same_new_and_invalid_folders() -> anyhow::Result<()> {
     let (directory, mut app) = application()?;
     app.settings_path = directory.path().join("config.toml");
@@ -292,15 +346,15 @@ fn settings_shortcut_command_and_footer_are_available() -> anyhow::Result<()> {
     );
     assert_eq!(
         terminal.backend().buffer()[(settings_key, area.height - 1)].bg,
-        theme::KEYCAP
+        texo::theme::TEXO.keycap
     );
     assert_eq!(
         terminal.backend().buffer()[(settings_key + 3, area.height - 1)].bg,
-        theme::ELEVATED
+        texo::theme::TEXO.elevated
     );
     assert_eq!(
         terminal.backend().buffer()[(0, area.height - 1)].bg,
-        theme::KEYCAP
+        texo::theme::TEXO.keycap
     );
 
     let layout = WorkspaceLayout::new(area, true, app.focus);
@@ -437,7 +491,7 @@ fn visible_mode_controls_save_or_cancel_without_losing_resume_state() -> anyhow:
     terminal.draw(|frame| app.draw(frame))?;
     assert_eq!(
         terminal.backend().buffer()[(vim_button.x, vim_button.y)].bg,
-        theme::ACCENT
+        texo::theme::TEXO.primary
     );
     app.handle_event(
         Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE)),
@@ -723,6 +777,7 @@ fn settings_vim_navigation_follows_rows_and_preserves_folder_typing() -> anyhow:
     app.open_settings();
     for (key, focus) in [
         ('j', SettingsControl::Wrap),
+        ('j', SettingsControl::Theme),
         ('j', SettingsControl::ChangeFolder),
         ('j', SettingsControl::OpenConfig),
         ('l', SettingsControl::ReloadConfig),
@@ -730,6 +785,7 @@ fn settings_vim_navigation_follows_rows_and_preserves_folder_typing() -> anyhow:
         ('h', SettingsControl::Cancel),
         ('k', SettingsControl::OpenConfig),
         ('k', SettingsControl::ChangeFolder),
+        ('k', SettingsControl::Theme),
         ('k', SettingsControl::Wrap),
         ('k', SettingsControl::Mode),
     ] {
@@ -803,7 +859,7 @@ fn path_completion_in_settings_switches_to_a_matching_folder() -> anyhow::Result
         app.settings
             .as_ref()
             .unwrap()
-            .draw(frame, Default::default())
+            .draw(frame, Default::default(), &texo::theme::TEXO)
     })?;
     let rendered = terminal.backend().to_string();
     assert!(rendered.contains("Team resumes/"));

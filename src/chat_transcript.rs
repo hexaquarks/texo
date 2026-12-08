@@ -211,7 +211,13 @@ impl Transcript {
         Some((row, markdown, markdown.link_at(hit.byte)?))
     }
 
-    pub(super) fn paint_hovered_link(&self, frame: &mut Frame, messages: &[Message], hover: Hover) {
+    pub(super) fn paint_hovered_link(
+        &self,
+        frame: &mut Frame,
+        messages: &[Message],
+        hover: Hover,
+        theme: &theme::Theme,
+    ) {
         let Some(position) = hover.position() else {
             return;
         };
@@ -237,7 +243,7 @@ impl Transcript {
 
         if let Some(first) = first {
             let area = Rect::new(first, position.y, end - first, 1);
-            hover.paint(frame, area);
+            hover.paint(frame, area, theme);
         }
     }
 
@@ -284,6 +290,10 @@ impl Transcript {
         self.selection.as_ref().and_then(Selection::range).is_some()
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The transcript shares message, scroll, and viewport state with its caller."
+    )]
     pub(super) fn draw(
         &mut self,
         frame: &mut Frame,
@@ -292,6 +302,7 @@ impl Transcript {
         covered_rows: u16,
         messages: &[Message],
         scroll_from_bottom: &mut usize,
+        theme: &theme::Theme,
     ) {
         let maximum_scroll = rows.len().saturating_sub(usize::from(area.height));
         *scroll_from_bottom = (*scroll_from_bottom).min(maximum_scroll);
@@ -304,11 +315,17 @@ impl Transcript {
             .take(usize::from(area.height))
             .collect();
         let buffer = frame.buffer_mut();
-        buffer.set_style(area, theme::text());
+        buffer.set_style(area, theme.text());
 
         for (y, row) in (area.top()..area.bottom()).zip(&visible_rows) {
             let row_area = Rect::new(area.x, y, area.width, 1);
-            row.render(buffer, row_area, &messages[row.message], selection.as_ref());
+            row.render(
+                buffer,
+                row_area,
+                &messages[row.message],
+                selection.as_ref(),
+                theme,
+            );
         }
 
         visible_rows.truncate(usize::from(area.height.saturating_sub(covered_rows)));
@@ -368,15 +385,19 @@ impl TranscriptRow {
         area: Rect,
         message: &Message,
         selection: Option<&Range<TextPosition>>,
+        theme: &theme::Theme,
     ) {
         if matches!(self.kind, RowKind::Separator) {
             return;
         }
 
         let style = match message.kind {
-            MessageKind::User => theme::text().fg(theme::ACCENT).bg(theme::ELEVATED),
-            MessageKind::Error => theme::text().fg(theme::ERROR),
-            _ => theme::text(),
+            MessageKind::User => theme
+                .text()
+                .fg(theme.ink(theme.primary, theme.elevated))
+                .bg(theme.elevated),
+            MessageKind::Error => theme.text().fg(theme.ink(theme.error, theme.background)),
+            _ => theme.text(),
         };
         buffer.set_style(area, style);
 
@@ -385,7 +406,7 @@ impl TranscriptRow {
         };
 
         let (marker, marker_style) = if first {
-            message_marker(message.kind)
+            message_marker(message.kind, theme)
         } else {
             (CONTINUATION, Style::new())
         };
@@ -402,6 +423,7 @@ impl TranscriptRow {
             style,
             self.selected_bytes(selection).as_ref(),
             write,
+            theme,
         );
     }
 
@@ -411,6 +433,7 @@ impl TranscriptRow {
         style: Style,
         selection: Option<&Range<usize>>,
         mut write: impl FnMut(&'a str, Style),
+        theme: &theme::Theme,
     ) {
         if self.bytes.is_empty() {
             return;
@@ -431,7 +454,7 @@ impl TranscriptRow {
                     &mut write,
                     &markdown.text,
                     start..end,
-                    style.patch(span.style),
+                    style.patch(span.style.resolve(theme, theme.background)),
                     selection,
                 );
             }
@@ -486,18 +509,21 @@ fn write_span<'a>(
     write(&content[bytes], style);
 }
 
-fn message_marker(kind: MessageKind) -> (&'static str, Style) {
+fn message_marker(kind: MessageKind, theme: &theme::Theme) -> (&'static str, Style) {
     match kind {
         MessageKind::User => (" > ", Style::new()),
-        MessageKind::Reply => (" • ", Style::new().fg(theme::GREEN)),
-        MessageKind::Notice | MessageKind::LocalNotice => (" · ", theme::muted()),
+        MessageKind::Reply => (
+            " • ",
+            Style::new().fg(theme.ink(theme.success, theme.background)),
+        ),
+        MessageKind::Notice | MessageKind::LocalNotice => (" · ", theme.muted()),
         MessageKind::Error => (" ! ", Style::new()),
-        MessageKind::Cancelled => (" – ", theme::muted()),
+        MessageKind::Cancelled => (" – ", theme.muted()),
     }
 }
 
-pub(super) fn pending_marker() -> Span<'static> {
-    Span::styled(" ◦ ", theme::muted())
+pub(super) fn pending_marker(theme: &theme::Theme) -> Span<'static> {
+    Span::styled(" ◦ ", theme.muted())
 }
 
 pub(super) fn transcript_rows(

@@ -17,10 +17,12 @@ fn replace_project_field(app: &mut App, value: String) {
 fn rendered_dialog(app: &mut App) -> anyhow::Result<String> {
     let mut terminal = Terminal::new(TestBackend::new(SCREEN.width, SCREEN.height))?;
     terminal.draw(|frame| {
-        app.project_dialog
-            .as_mut()
-            .unwrap()
-            .draw(frame, &app.session.preview, Default::default())
+        app.project_dialog.as_mut().unwrap().draw(
+            frame,
+            &app.session.preview,
+            Default::default(),
+            &texo::theme::TEXO,
+        )
     })?;
 
     Ok(terminal
@@ -358,7 +360,7 @@ fn project_dialogs_fit_small_terminals_and_show_action_specific_titles() -> anyh
         (Action::DuplicateResume, "Duplicate resume"),
         (Action::RecoverSource, "Restore missing source"),
     ] {
-        app.project_dialog = Some(ProjectDialog::new(action, None, None));
+        app.project_dialog = Some(ProjectDialog::new(action, None, None, &texo::theme::TEXO));
         assert!(rendered_dialog(&mut app)?.contains(title));
         for (width, height) in [(1, 1), (20, 5)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height))?;
@@ -367,6 +369,7 @@ fn project_dialogs_fit_small_terminals_and_show_action_specific_titles() -> anyh
                     frame,
                     &app.session.preview,
                     Default::default(),
+                    &texo::theme::TEXO,
                 )
             })?;
         }
@@ -379,10 +382,12 @@ fn project_dialogs_fit_small_terminals_and_show_action_specific_titles() -> anyh
     app.project_dialog.as_mut().unwrap().plan = Some(ImportPlan::inspect(workspace.path())?);
     let mut terminal = Terminal::new(TestBackend::new(20, 5))?;
     terminal.draw(|frame| {
-        app.project_dialog
-            .as_mut()
-            .unwrap()
-            .draw(frame, &app.session.preview, Default::default())
+        app.project_dialog.as_mut().unwrap().draw(
+            frame,
+            &app.session.preview,
+            Default::default(),
+            &texo::theme::TEXO,
+        )
     })?;
     Ok(())
 }
@@ -488,8 +493,12 @@ fn duplicating_from_an_included_file_copies_all_live_buffers() -> anyhow::Result
     app.session.editor.text.insert_str("Included unsaved ");
     let supporting = app.session.editor.source();
 
-    let mut dialog =
-        crate::project_dialog::ProjectDialog::new(Action::DuplicateResume, Some(&project), None);
+    let mut dialog = crate::project_dialog::ProjectDialog::new(
+        Action::DuplicateResume,
+        Some(&project),
+        None,
+        &texo::theme::TEXO,
+    );
     dialog.name.select_all();
     dialog.name.insert_str("Copy");
     assert!(app.finish_project_dialog(&mut dialog)?);

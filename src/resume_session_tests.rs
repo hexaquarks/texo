@@ -278,7 +278,7 @@ fn ambiguous_import_requires_selection_and_preserves_originals() -> anyhow::Resu
     for name in ["first.tex", "second.tex"] {
         std::fs::write(source.path().join(name), crate::editor::STARTER_DOCUMENT)?;
     }
-    let mut dialog = ProjectDialog::new(Action::ImportResume, None, None);
+    let mut dialog = ProjectDialog::new(Action::ImportResume, None, None, &texo::theme::TEXO);
     dialog.source.insert_str(source.path().to_string_lossy());
     assert!(!app.finish_project_dialog(&mut dialog)?);
     assert!(app.projects.catalog.projects.is_empty());

@@ -9,6 +9,7 @@ use crate::{
 
 impl App {
     pub(super) fn open_label_dialog(&mut self) {
+        let theme = self.theme();
         let Some(project) = self.projects.project_for(&self.session.editor.path) else {
             self.session.status = "Create or import a resume before adding a label.".into();
             return;
@@ -21,7 +22,7 @@ impl App {
                 return;
             }
         };
-        self.label_dialog = Some(LabelDialog::new(project, choices));
+        self.label_dialog = Some(LabelDialog::new(project, choices, theme));
         self.actions = None;
         self.prefix.cancel();
     }

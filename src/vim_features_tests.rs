@@ -98,20 +98,20 @@ fn change_delete_and_visual_objects_preserve_unicode_highlighting_and_native_und
     let source = "\\section{Résumé 李 and a long description of experience}\n\n";
     let mut editor = editor(source, 0, 18)?;
     let mut terminal = Terminal::new(TestBackend::new(22, 10))?;
-    terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+    terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
     commands(&mut editor, "ci{");
     assert_eq!(editor.source(), "\\section{}\n\n");
     assert!(editor.vim.as_ref().unwrap().mode == vim::Mode::Insert);
     editor.paste_text("Work 李");
     editor.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+    terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
     assert!(
         terminal
             .backend()
             .buffer()
             .content()
             .iter()
-            .any(|cell| cell.fg == theme::SYNTAX_COMMAND)
+            .any(|cell| cell.fg == texo::theme::TEXO.syntax_command)
     );
     commands(&mut editor, "uu");
     assert_eq!(editor.source(), source);
@@ -255,7 +255,7 @@ fn visual_line_keeps_whole_source_lines_selected_in_both_directions() -> Result<
     let source = "first\n\\section{Résumé 李 with a long wrapped heading}\nthird\nfourth\n";
     let mut editor = editor(source, 1, 15)?;
     let mut terminal = Terminal::new(TestBackend::new(22, 14))?;
-    terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+    terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
 
     commands(&mut editor, "V");
     assert_eq!(editor.text.selection_range(), Some(((1, 0), (1, 46))));
@@ -263,7 +263,7 @@ fn visual_line_keeps_whole_source_lines_selected_in_both_directions() -> Result<
     assert_eq!(editor.text.selection_range(), Some(((0, 0), (1, 46))));
     for width in [22, 28, 16] {
         let mut resized = Terminal::new(TestBackend::new(width, 14))?;
-        resized.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        resized.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         assert_eq!(editor.text.selection_range(), Some(((0, 0), (1, 46))));
         assert_eq!(editor.source(), source);
     }
@@ -560,10 +560,10 @@ fn zz_centers_wrapped_and_unwrapped_views_without_editing() -> Result<()> {
         });
         for (width, height) in [(28, 14), (45, 20)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height))?;
-            terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+            terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
             let cursor = editor.text.cursor();
             commands(&mut editor, "zz");
-            terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+            terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
             assert_eq!(editor.text.cursor(), cursor);
             assert_eq!(
                 editor.text.screen_cursor().row - usize::from(editor.text.scroll_offset().0),

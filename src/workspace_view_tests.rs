@@ -105,9 +105,9 @@ fn pane_selection_highlights_only_the_selected_border() -> anyhow::Result<()> {
 
         for (index, pane) in panes.iter().enumerate() {
             let color = if index == selected {
-                theme::ACCENT
+                theme::TEXO.primary
             } else {
-                theme::DIVIDER
+                theme::TEXO.divider
             };
             for position in [
                 (pane.x, pane.y),
@@ -125,11 +125,11 @@ fn pane_selection_highlights_only_the_selected_border() -> anyhow::Result<()> {
     terminal.draw(|frame| app.draw(frame))?;
     assert_eq!(
         terminal.backend().buffer()[(layout.assistant.x, layout.assistant.y)].fg,
-        theme::ACCENT
+        theme::TEXO.primary
     );
     assert_eq!(
         terminal.backend().buffer()[(layout.editor.x, layout.editor.y)].fg,
-        theme::DIVIDER
+        theme::TEXO.divider
     );
     Ok(())
 }
@@ -353,7 +353,7 @@ fn modal_backdrop_dims_workspace_and_restores_it_on_cancel() -> anyhow::Result<(
     assert_eq!(buffer[footer].symbol(), workspace.symbol());
     assert_eq!(
         buffer[SettingsDialog::area(area).as_position()].fg,
-        theme::ACCENT
+        theme::TEXO.primary
     );
 
     app.handle_event(
@@ -387,13 +387,13 @@ fn modal_backdrop_follows_login_and_settings_precedence() -> anyhow::Result<()> 
     let buffer = terminal.backend().buffer();
     let dimmed_footer = buffer[footer].clone();
     assert_ne!(dimmed_footer.bg, workspace_footer.bg);
-    assert_eq!(buffer[login_corner].bg, theme::DIALOG_BACKGROUND);
+    assert_eq!(buffer[login_corner].bg, theme::TEXO.elevated);
 
     app.open_settings();
     terminal.draw(|frame| app.draw(frame))?;
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[footer], dimmed_footer);
-    assert_ne!(buffer[login_corner].bg, theme::DIALOG_BACKGROUND);
+    assert_ne!(buffer[login_corner].bg, theme::TEXO.elevated);
 
     app.handle_event(
         Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
@@ -403,7 +403,7 @@ fn modal_backdrop_follows_login_and_settings_precedence() -> anyhow::Result<()> 
     terminal.draw(|frame| app.draw(frame))?;
     assert_eq!(
         terminal.backend().buffer()[login_corner].bg,
-        theme::DIALOG_BACKGROUND
+        theme::TEXO.elevated
     );
 
     Ok(())

@@ -130,7 +130,7 @@ fn resume_manage_control_opens_rename_and_label_actions() -> anyhow::Result<()> 
     assert!(text.contains("Manage"));
     assert_eq!(
         terminal.backend().buffer()[(button.x, button.y)].bg,
-        theme::KEYCAP
+        texo::theme::TEXO.keycap
     );
 
     app.handle_event(

@@ -34,12 +34,12 @@ impl LabelColor {
         }
     }
 
-    pub fn color(self) -> Color {
+    pub fn color(self, theme: &theme::Theme) -> Color {
         match self {
-            Self::Blue => theme::ACCENT,
-            Self::Teal => theme::TEAL,
-            Self::Lavender => theme::LAVENDER,
-            Self::Gold => Color::Rgb(249, 226, 175),
+            Self::Blue => theme.label_blue,
+            Self::Teal => theme.label_teal,
+            Self::Lavender => theme.label_lavender,
+            Self::Gold => theme.warning,
         }
     }
 }

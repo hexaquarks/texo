@@ -357,9 +357,9 @@ fn review_actions_stay_above_the_composer_when_resized_or_maximized() -> anyhow:
                 let buffer = terminal.backend().buffer();
 
                 for (button, (label, color)) in buttons.into_iter().zip([
-                    ("Accept", theme::TEAL),
-                    ("Modify", theme::ACCENT),
-                    ("Discard", theme::ERROR),
+                    ("Accept", theme::TEXO.tertiary),
+                    ("Modify", theme::TEXO.primary),
+                    ("Discard", theme::TEXO.error),
                 ]) {
                     assert_eq!(button.bottom() + 1, composer.y);
                     let text: String = (button.x..button.right())
@@ -367,7 +367,7 @@ fn review_actions_stay_above_the_composer_when_resized_or_maximized() -> anyhow:
                         .collect();
                     assert!(text.contains(label), "{width}x{height}: {text:?}");
                     assert_eq!(buffer[(button.x, button.y)].fg, color);
-                    assert_eq!(buffer[(button.x, button.y)].bg, theme::SELECTION);
+                    assert_eq!(buffer[(button.x, button.y)].bg, texo::theme::TEXO.selection);
                 }
                 assert_eq!(app.session.editor.source(), source);
                 assert!(app.session.proposal_review.is_some());

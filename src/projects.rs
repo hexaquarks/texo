@@ -35,15 +35,15 @@ pub enum BuildState {
 }
 
 impl BuildState {
-    fn marker(self, animation_frame: usize) -> Span<'static> {
+    fn marker(self, animation_frame: usize, theme: &theme::Theme) -> Span<'static> {
         let (symbol, color) = match self {
-            Self::Empty => ("○", theme::MUTED),
+            Self::Empty => ("○", theme.subdued),
             Self::Building => (
                 BUILD_SPINNER_FRAMES[animation_frame % BUILD_SPINNER_FRAMES.len()],
-                theme::LAVENDER,
+                theme.secondary,
             ),
-            Self::Ready => ("●", theme::GREEN),
-            Self::Failed => ("●", theme::ERROR),
+            Self::Ready => ("●", theme.success),
+            Self::Failed => ("●", theme.error),
         };
 
         Span::styled(format!(" {symbol} "), Style::default().fg(color))
@@ -196,6 +196,10 @@ impl Projects {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The project list shares pane geometry and build state with the workspace."
+    )]
     pub fn draw(
         &mut self,
         frame: &mut Frame,
@@ -204,6 +208,7 @@ impl Projects {
         focused: bool,
         hover: crate::hover::Hover,
         build_state: impl Fn(&Path) -> BuildState,
+        theme: &theme::Theme,
     ) {
         let animation_frame =
             (self.animation_started.elapsed().as_millis() / BUILD_SPINNER_FRAME_MS) as usize;
@@ -213,7 +218,7 @@ impl Projects {
         } else {
             resumes.union(files)
         };
-        frame.render_widget(Block::default().style(theme::text()), sidebar);
+        frame.render_widget(Block::default().style(theme.text()), sidebar);
 
         let inner = resumes.inner(Margin::new(CONTENT_INSET, 1));
         let header = Rect {
@@ -222,21 +227,21 @@ impl Projects {
         };
         frame.render_widget(
             Paragraph::new(vec![
-                Line::styled(" texo", theme::pane_title(true)),
+                Line::styled(" texo", theme.pane_title(true)),
                 Line::styled(
                     format!(" {}", crate::workspace::display_path(&self.root)),
-                    theme::muted(),
+                    theme.muted(),
                 ),
                 Line::default(),
                 Line::styled(
                     "RESUMES",
-                    theme::pane_title(focused && !self.history_focused),
+                    theme.pane_title(focused && !self.history_focused),
                 ),
             ]),
             header,
         );
         frame.render_widget(
-            Paragraph::new("+").style(theme::pane_title(true)),
+            Paragraph::new("+").style(theme.pane_title(true)),
             Self::new_button(resumes),
         );
 
@@ -256,7 +261,7 @@ impl Projects {
                     Style::default()
                 };
                 let mut lines = vec![Line::from(vec![
-                    build_state(&project.document()).marker(animation_frame),
+                    build_state(&project.document()).marker(animation_frame, theme),
                     Span::styled(sidebar_text(&project.manifest.name, text_width), name_style),
                 ])];
                 if let Some(label) = &project.manifest.label {
@@ -264,7 +269,7 @@ impl Projects {
                         Span::raw("   "),
                         Span::styled(
                             sidebar_text(&label.name, text_width),
-                            Style::default().fg(label.color.color()),
+                            Style::default().fg(label.color.color(theme)),
                         ),
                     ]));
                 }
@@ -273,8 +278,8 @@ impl Projects {
             .collect();
         frame.render_stateful_widget(
             List::new(items)
-                .style(theme::text())
-                .highlight_style(Style::default().bg(theme::SELECTION)),
+                .style(theme.text())
+                .highlight_style(Style::default().bg(theme.selection)),
             list_area(resumes),
             &mut self.state,
         );
@@ -282,17 +287,17 @@ impl Projects {
         if let Some(position) = hover.position()
             && let Some((_, row)) = self.row_at(resumes, position.y)
         {
-            hover.paint(frame, row);
+            hover.paint(frame, row, theme);
         }
-        hover.paint(frame, Self::new_button(resumes));
+        hover.paint(frame, Self::new_button(resumes), theme);
 
         let manage = self.manage_button(resumes);
         if !manage.is_empty() {
             frame.render_widget(
-                Paragraph::new(theme::shortcuts(&[("m", "Manage")])).style(theme::text()),
+                Paragraph::new(theme.shortcuts(&[("m", "Manage")])).style(theme.text()),
                 manage,
             );
-            hover.paint_shortcut(frame, manage);
+            hover.paint_shortcut(frame, manage, theme);
         } else if inner.height > HEADER_HEIGHT {
             let note = if !self.catalog.warnings.is_empty() {
                 format!("{} invalid projects", self.catalog.warnings.len())
@@ -300,7 +305,7 @@ impl Projects {
                 "No resumes yet".into()
             };
             frame.render_widget(
-                Paragraph::new(note).style(theme::muted()),
+                Paragraph::new(note).style(theme.muted()),
                 Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
             );
         }
@@ -369,9 +374,9 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
 
         for (state, symbol, color) in [
-            (BuildState::Empty, "○", theme::MUTED),
-            (BuildState::Ready, "●", theme::GREEN),
-            (BuildState::Failed, "●", theme::ERROR),
+            (BuildState::Empty, "○", theme::TEXO.subdued),
+            (BuildState::Ready, "●", theme::TEXO.success),
+            (BuildState::Failed, "●", theme::TEXO.error),
         ] {
             terminal.draw(|frame| {
                 projects.draw(
@@ -381,6 +386,7 @@ mod tests {
                     true,
                     Default::default(),
                     |_| state,
+                    &texo::theme::TEXO,
                 );
             })?;
             let marker = &terminal.backend().buffer()[(CONTENT_INSET + 1, list_area(area).y)];
@@ -388,10 +394,10 @@ mod tests {
             assert_eq!(marker.fg, color);
         }
 
-        let first_frame = BuildState::Building.marker(0);
-        let next_frame = BuildState::Building.marker(1);
+        let first_frame = BuildState::Building.marker(0, &texo::theme::TEXO);
+        let next_frame = BuildState::Building.marker(1, &texo::theme::TEXO);
         assert_ne!(first_frame.content, next_frame.content);
-        assert_eq!(first_frame.style.fg, Some(theme::LAVENDER));
+        assert_eq!(first_frame.style.fg, Some(theme::TEXO.secondary));
         Ok(())
     }
 
@@ -415,14 +421,21 @@ mod tests {
                 true,
                 Default::default(),
                 |_| BuildState::Empty,
+                &texo::theme::TEXO,
             )
         })?;
         let buffer = terminal.backend().buffer();
         let name_row = list_area(area).y + ITEM_HEIGHT;
         let label_row = name_row + ITEM_HEIGHT;
         assert_eq!(buffer[(CONTENT_INSET + 3, label_row)].symbol(), "B");
-        assert_eq!(buffer[(CONTENT_INSET + 3, label_row)].fg, theme::TEAL);
-        assert_eq!(buffer[(CONTENT_INSET + 3, label_row)].bg, theme::SELECTION);
+        assert_eq!(
+            buffer[(CONTENT_INSET + 3, label_row)].fg,
+            theme::TEXO.tertiary
+        );
+        assert_eq!(
+            buffer[(CONTENT_INSET + 3, label_row)].bg,
+            theme::TEXO.selection
+        );
         assert!(
             buffer[(CONTENT_INSET + 3, name_row)]
                 .modifier
@@ -456,6 +469,7 @@ mod tests {
                     true,
                     Default::default(),
                     |_| BuildState::Empty,
+                    &texo::theme::TEXO,
                 )
             })?;
             let list = list_area(area);
@@ -494,6 +508,7 @@ mod tests {
                 true,
                 Default::default(),
                 |_| BuildState::Empty,
+                &texo::theme::TEXO,
             )
         })?;
         let buffer = terminal.backend().buffer();
@@ -531,9 +546,15 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(24, 32))?;
 
         terminal.draw(|frame| {
-            projects.draw(frame, resumes, files, false, Default::default(), |_| {
-                BuildState::Empty
-            })
+            projects.draw(
+                frame,
+                resumes,
+                files,
+                false,
+                Default::default(),
+                |_| BuildState::Empty,
+                &texo::theme::TEXO,
+            )
         })?;
         let buffer = terminal.backend().buffer();
         let rows: Vec<String> = (0..32)
@@ -555,12 +576,12 @@ mod tests {
         );
         assert_eq!(
             buffer[(CONTENT_INSET + 1, list_area(resumes).y)].fg,
-            theme::MUTED
+            theme::TEXO.subdued
         );
         assert!(!text.contains("notes.tex") && !text.contains("main.pdf"));
         assert_eq!(
             buffer[(CONTENT_INSET, list_area(resumes).y)].bg,
-            theme::SELECTION
+            theme::TEXO.selection
         );
         assert_eq!(buffer[(0, 0)].symbol(), " ");
         assert_eq!(buffer[(0, files.y)].symbol(), " ");
@@ -573,18 +594,24 @@ mod tests {
         );
         assert_ne!(
             buffer[(CONTENT_INSET, list_area(resumes).y + ITEM_HEIGHT)].bg,
-            theme::SELECTION
+            theme::TEXO.selection
         );
 
         terminal.draw(|frame| {
-            projects.draw(frame, resumes, files, true, Default::default(), |_| {
-                BuildState::Empty
-            })
+            projects.draw(
+                frame,
+                resumes,
+                files,
+                true,
+                Default::default(),
+                |_| BuildState::Empty,
+                &texo::theme::TEXO,
+            )
         })?;
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(CONTENT_INSET, list_area(resumes).y)].bg,
-            theme::SELECTION
+            theme::TEXO.selection
         );
         assert_eq!(buffer[(0, 0)].symbol(), " ");
         assert!(projects.select_at(resumes, list_area(resumes).y + ITEM_HEIGHT));

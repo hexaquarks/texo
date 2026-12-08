@@ -36,11 +36,11 @@ const PROMPT_WIDTH: u16 = 2;
 const REQUEST_VERTICAL_PADDING: u16 = 1;
 const PENDING_REQUEST_HEIGHT: u16 = 1 + REQUEST_VERTICAL_PADDING * 2;
 
-fn maximize_hint(maximized: bool, prefix: &str) -> Line<'static> {
+fn maximize_hint(maximized: bool, prefix: &str, theme: &theme::Theme) -> Line<'static> {
     let shortcut = format!("{prefix} u");
     let action = if maximized { "Restore" } else { "Maximize" };
 
-    theme::shortcuts(&[(&shortcut, action)])
+    theme.shortcuts(&[(&shortcut, action)])
 }
 
 impl Assistant {
@@ -155,7 +155,8 @@ impl Assistant {
                 Rect::new(inner.x, inner.y, inner.width, inner.height.min(1)),
             );
 
-        let width = (maximize_hint(maximized, prefix).width() as u16).min(button.width);
+        let width =
+            (maximize_hint(maximized, prefix, &theme::TEXO).width() as u16).min(button.width);
         Rect::new(button.right() - width, button.y, width, button.height)
     }
 
@@ -184,13 +185,14 @@ impl Assistant {
         reviewing: bool,
         can_maximize: bool,
         hover: Hover,
+        theme: &theme::Theme,
     ) {
         self.transcript.hide();
 
         if let Some(login) = &self.login
             && !login.is_loading_models()
         {
-            login.draw(frame, area, hover);
+            login.draw(frame, area, hover, theme);
             return;
         }
         let hover = hover.when(self.login.is_none());
@@ -199,7 +201,7 @@ impl Assistant {
             return;
         }
 
-        frame.render_widget(Block::default().style(theme::text()), area);
+        frame.render_widget(Block::default().style(theme.text()), area);
         let inner = area.inner(Margin {
             horizontal: theme::PANEL_PADDING,
             vertical: CHAT_VERTICAL_PADDING,
@@ -221,12 +223,12 @@ impl Assistant {
             Constraint::Length(composer_height),
         ])
         .areas(inner);
-        let hint = maximize_hint(maximized, prefix);
+        let hint = maximize_hint(maximized, prefix, theme);
         let [label, _] =
             Layout::horizontal([Constraint::Length(CHAT_TITLE_WIDTH), Constraint::Min(0)])
                 .areas(header);
         frame.render_widget(
-            Paragraph::new("texo / chat").style(theme::pane_title(focused)),
+            Paragraph::new("texo / chat").style(theme.pane_title(focused)),
             label,
         );
         if can_maximize {
@@ -234,15 +236,15 @@ impl Assistant {
             frame.render_widget(
                 Paragraph::new(hint)
                     .alignment(Alignment::Right)
-                    .style(theme::muted()),
+                    .style(theme.muted()),
                 maximize,
             );
-            hover.paint_shortcut(frame, maximize);
+            hover.paint_shortcut(frame, maximize, theme);
         }
         if !self.permission_pending()
             && let Some(panel) = &self.permissions_panel
         {
-            panel.draw(frame, Self::permissions_panel_area(area), hover);
+            panel.draw(frame, Self::permissions_panel_area(area), hover, theme);
             return;
         }
 
@@ -254,16 +256,16 @@ impl Assistant {
         let covered_rows = u16::try_from(choices.len())
             .unwrap_or(u16::MAX)
             .min(history.height);
-        self.draw_transcript(frame, history, reviewing, covered_rows);
+        self.draw_transcript(frame, history, reviewing, covered_rows, theme);
         self.transcript
-            .paint_hovered_link(frame, &self.messages, hover);
+            .paint_hovered_link(frame, &self.messages, hover, theme);
 
         if let Some(permission) = &self.permission {
-            permission.draw(frame, composer, focused, hover);
+            permission.draw(frame, composer, focused, hover, theme);
             return;
         }
 
-        self.draw_activity(frame, activity, focused);
+        self.draw_activity(frame, activity, focused, theme);
 
         if !choices.is_empty() {
             let suggestion_area = Rect::new(
@@ -273,7 +275,7 @@ impl Assistant {
                 covered_rows,
             );
             frame.render_widget(
-                Block::default().style(theme::text().bg(theme::ELEVATED)),
+                Block::default().style(theme.text().bg(theme.elevated)),
                 suggestion_area,
             );
             let selected = self.command_selection.min(choices.len() - 1);
@@ -282,9 +284,9 @@ impl Assistant {
                 .enumerate()
                 .map(|(index, (name, description))| {
                     let style = if index == selected {
-                        theme::text().fg(theme::ACCENT).bg(theme::SELECTION)
+                        theme.on(theme.primary, theme.selection)
                     } else {
-                        theme::muted()
+                        theme.muted()
                     };
                     Line::styled(
                         format!(
@@ -300,11 +302,17 @@ impl Assistant {
 
         let [input, model] = composer_rows(composer);
         frame.render_widget(
-            Block::default().style(Style::default().bg(theme::BUTTON)),
+            Block::default().style(Style::default().bg(theme.button)),
             input,
         );
-        self.draw_composer_footer(frame, model, focused, prefix);
-        self.input.set_block(input_block());
+        self.draw_composer_footer(frame, model, focused, prefix, theme);
+        self.input.set_style(theme.text().bg(theme.button));
+        self.input
+            .set_placeholder_style(theme.muted_on(theme.button));
+        self.input
+            .set_selection_style(Style::new().bg(theme.selection));
+        self.input
+            .set_block(input_block().style(Style::default().bg(theme.button)));
         self.input.set_cursor_style(if focused {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
@@ -313,16 +321,23 @@ impl Assistant {
         frame.render_widget(&self.input, input);
         let prompt = Rect::new(input.x + 1, input.y + 1, PROMPT_WIDTH, 1);
         frame.render_widget(
-            Paragraph::new("› ").style(Style::default().fg(theme::TEAL).bg(theme::BUTTON)),
+            Paragraph::new("› ").style(theme.on(theme.tertiary, theme.button)),
             prompt,
         );
-        hover.paint(frame, self.input_hit_area(area));
+        hover.paint(frame, self.input_hit_area(area), theme);
     }
 
-    fn draw_composer_footer(&self, frame: &mut Frame, area: Rect, focused: bool, prefix: &str) {
+    fn draw_composer_footer(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        prefix: &str,
+        theme: &theme::Theme,
+    ) {
         let model = Line::from(format!(" {}", self.model_label()));
         let width = model.width();
-        frame.render_widget(Paragraph::new(model).style(theme::muted()), area);
+        frame.render_widget(Paragraph::new(model).style(theme.muted()), area);
 
         if !focused
             || !self.can_clear_draft()
@@ -332,7 +347,7 @@ impl Assistant {
             return;
         }
 
-        let hint = theme::shortcuts(&[("Ctrl+C", "Clear draft")]);
+        let hint = theme.shortcuts(&[("Ctrl+C", "Clear draft")]);
         if width + COMPOSER_FOOTER_GAP + hint.width() <= usize::from(area.width) {
             frame.render_widget(Paragraph::new(hint).alignment(Alignment::Right), area);
         }
@@ -340,7 +355,7 @@ impl Assistant {
 
     #[cfg(test)]
     pub(super) fn draw_history(&mut self, frame: &mut Frame, area: Rect) {
-        self.draw_transcript(frame, area, false, 0);
+        self.draw_transcript(frame, area, false, 0, &texo::theme::TEXO);
     }
 
     pub fn review_height(&self, area: Rect) -> u16 {
@@ -359,7 +374,14 @@ impl Assistant {
         )
     }
 
-    fn draw_transcript(&mut self, frame: &mut Frame, area: Rect, compact: bool, covered_rows: u16) {
+    fn draw_transcript(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        compact: bool,
+        covered_rows: u16,
+        theme: &theme::Theme,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -370,7 +392,7 @@ impl Assistant {
                 Line::from("Review proposed edits before accepting."),
                 Line::from("Save accepted text with the save shortcut."),
             ];
-            frame.render_widget(Paragraph::new(introduction).style(theme::muted()), area);
+            frame.render_widget(Paragraph::new(introduction).style(theme.muted()), area);
             return;
         }
 
@@ -382,16 +404,17 @@ impl Assistant {
             covered_rows,
             &self.messages,
             &mut self.scroll_from_bottom,
+            theme,
         );
     }
 
-    fn draw_activity(&self, frame: &mut Frame, area: Rect, focused: bool) {
+    fn draw_activity(&self, frame: &mut Frame, area: Rect, focused: bool, theme: &theme::Theme) {
         if self.is_running() {
             let mut label = Line::from(vec![
-                pending_marker(),
-                Span::styled("Waiting for reply  ", theme::muted()),
+                pending_marker(theme),
+                Span::styled("Waiting for reply  ", theme.muted()),
             ]);
-            label.extend(theme::shortcuts(&[("Esc", "cancel")]).spans);
+            label.extend(theme.shortcuts(&[("Esc", "cancel")]).spans);
 
             frame.render_widget(
                 Paragraph::new(label),
@@ -408,7 +431,7 @@ impl Assistant {
         };
 
         let last_row = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-        frame.render_widget(Paragraph::new(notice).style(theme::muted()), last_row);
+        frame.render_widget(Paragraph::new(notice).style(theme.muted()), last_row);
     }
 
     fn activity_height(&self) -> u16 {
@@ -492,12 +515,10 @@ fn composer_rows(area: Rect) -> [Rect; 2] {
 }
 
 fn input_block() -> Block<'static> {
-    Block::default()
-        .style(Style::default().bg(theme::BUTTON))
-        .padding(Padding::new(
-            PROMPT_WIDTH + 1,
-            1,
-            INPUT_VERTICAL_PADDING,
-            INPUT_VERTICAL_PADDING,
-        ))
+    Block::default().padding(Padding::new(
+        PROMPT_WIDTH + 1,
+        1,
+        INPUT_VERTICAL_PADDING,
+        INPUT_VERTICAL_PADDING,
+    ))
 }

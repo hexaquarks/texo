@@ -4,6 +4,7 @@ use ratatui::{
     layout::{Position, Rect},
     widgets::Paragraph,
 };
+use texo::theme;
 
 use super::App;
 use crate::dialog_ui::{self, ButtonFocus, DialogAction, FormLayout};
@@ -108,19 +109,19 @@ impl QuitDialog {
         None
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover) {
+    pub(super) fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover, theme: &theme::Theme) {
         let layout = self.layout(frame.area());
-        layout.draw(frame, "Quit Texo?");
+        layout.draw(frame, "Quit Texo?", theme);
         frame.render_widget(
             Paragraph::new(self.wrapped_message(frame.area()))
                 .scroll((self.scroll.min(self.max_scroll(frame.area())), 0)),
             layout.body,
         );
-        dialog_ui::buttons(frame, layout.buttons, QUIT_LABEL, self.focus, true);
-        hover.paint_each(frame, layout.buttons);
+        dialog_ui::buttons(frame, layout.buttons, QUIT_LABEL, self.focus, true, theme);
+        hover.paint_each(frame, layout.buttons, theme);
         if self.max_scroll(frame.area()) > 0 {
             frame.render_widget(
-                Paragraph::new(texo::theme::shortcuts(&[
+                Paragraph::new(theme.shortcuts(&[
                     ("↑/↓", "scroll"),
                     ("Tab", "move"),
                     ("Enter", "activate"),

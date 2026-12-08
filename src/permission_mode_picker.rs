@@ -178,10 +178,10 @@ impl PermissionModePicker {
         first..(first + capacity).min(CHOICE_COUNT)
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover, theme: &theme::Theme) {
         let layout = self.layout(area);
         frame.render_widget(
-            Paragraph::new(TITLE).style(theme::pane_title(true)),
+            Paragraph::new(TITLE).style(theme.pane_title(true)),
             layout.heading,
         );
         let current = self
@@ -193,12 +193,14 @@ impl PermissionModePicker {
         );
         frame.render_widget(
             Paragraph::new(SCOPE)
-                .style(theme::muted())
+                .style(theme.muted())
                 .wrap(Wrap { trim: true }),
             layout.scope,
         );
 
-        let options = self.visible(layout.options).map(|index| self.row(index));
+        let options = self
+            .visible(layout.options)
+            .map(|index| self.row(index, theme));
         frame.render_widget(List::new(options), layout.options);
 
         let visible = self.visible(layout.options);
@@ -209,17 +211,17 @@ impl PermissionModePicker {
                 layout.options.width,
                 ROW_HEIGHT,
             );
-            hover.paint(frame, area);
+            hover.paint(frame, area, theme);
         }
 
         frame.render_widget(
             Paragraph::new(self.error.as_str())
-                .style(theme::text().fg(theme::ERROR))
+                .style(theme.on(theme.error, theme.background))
                 .wrap(Wrap { trim: true }),
             layout.error,
         );
         frame.render_widget(
-            Paragraph::new(theme::shortcuts(&[
+            Paragraph::new(theme.shortcuts(&[
                 ("↑↓", "Move"),
                 ("Enter", "Select"),
                 ("Esc", "Back"),
@@ -228,18 +230,18 @@ impl PermissionModePicker {
         );
     }
 
-    fn row(&self, index: usize) -> ListItem<'static> {
+    fn row(&self, index: usize, theme: &theme::Theme) -> ListItem<'static> {
         let (label, capability) = OPTIONS.get(index).map_or(
             ("Saved file approvals", "Review or revoke saved approvals"),
             |mode| mode.picker_copy(),
         );
         let selected = self.selected == index;
         let marker = if selected { "›" } else { " " };
-        let selected_style = theme::text().fg(theme::BACKGROUND).bg(theme::ACCENT);
+        let selected_style = theme.filled(theme.primary);
         let capability_style = if selected {
             selected_style
         } else {
-            theme::muted()
+            theme.muted()
         };
         let lines = vec![
             Line::raw(format!("{marker} {label}")),
@@ -249,7 +251,7 @@ impl PermissionModePicker {
         let style = if selected {
             selected_style
         } else {
-            theme::text()
+            theme.text()
         };
         ListItem::new(lines).style(style)
     }

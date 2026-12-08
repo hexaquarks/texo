@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use texo::theme::ThemeName;
 
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
 
@@ -17,6 +18,8 @@ pub struct Settings {
     pub keybindings: Keybindings,
     #[serde(default)]
     pub editor: EditorPreferences,
+    #[serde(default)]
+    pub theme: ThemeName,
     #[serde(default)]
     pub file_permission_mode: FilePermissionMode,
 }
@@ -106,6 +109,9 @@ impl Settings {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         crate::keybindings::Prefix::new(&self.keybindings.prefix)?;
+        let theme = self
+            .theme
+            .serialize(toml_edit::ser::ValueSerializer::new())?;
         Self::update_document(path, |document| {
             if let Some(folder) = &self.resume_folder {
                 replace_config_value(
@@ -113,6 +119,7 @@ impl Settings {
                     folder.to_string_lossy().as_ref(),
                 );
             }
+            replace_config_value(&mut document["theme"], theme);
             replace_config_value(
                 &mut document["keybindings"]["prefix"],
                 self.keybindings.prefix.as_str(),
@@ -389,6 +396,26 @@ prefix = "ctrl+a"
                 .to_string();
             assert!(!error.contains("secret-value") && !error.contains("typo-value"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn theme_setting_round_trips_without_replacing_existing_comments() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("config.toml");
+        assert_eq!(Settings::load(&path)?.theme, ThemeName::Texo);
+        std::fs::write(
+            &path,
+            "# Appearance\ntheme = \"nord\" # Keep this comment\n",
+        )?;
+
+        let settings = Settings::load(&path)?;
+        assert_eq!(settings.theme, ThemeName::Nord);
+        settings.save(&path)?;
+
+        let saved = std::fs::read_to_string(&path)?;
+        assert!(saved.contains("theme = \"nord\" # Keep this comment"));
+        assert!(saved.contains("# Appearance"));
         Ok(())
     }
 

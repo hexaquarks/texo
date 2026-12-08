@@ -157,15 +157,22 @@ impl FilePermissionPrompt {
         rows.saturating_sub(area.height)
     }
 
-    pub fn draw(&self, frame: &mut Frame, area: Rect, focused: bool, hover: crate::hover::Hover) {
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        hover: crate::hover::Hover,
+        theme: &theme::Theme,
+    ) {
         let compact = self.is_pdf_import();
         let layout = PromptLayout::new(area, compact);
         frame.render_widget(
-            Block::default().style(theme::text().bg(theme::ELEVATED)),
+            Block::default().style(theme.text().bg(theme.elevated)),
             area,
         );
         frame.render_widget(
-            Paragraph::new(self.operation_label()).style(theme::pane_title(true)),
+            Paragraph::new(self.operation_label()).style(theme.pane_title(true)),
             layout.title,
         );
 
@@ -177,7 +184,7 @@ impl FilePermissionPrompt {
             };
             frame.render_widget(
                 Paragraph::new(message)
-                    .style(theme::muted())
+                    .style(theme.muted())
                     .wrap(Wrap { trim: true }),
                 layout.details,
             );
@@ -198,8 +205,14 @@ impl FilePermissionPrompt {
         };
         for (index, &(_, label)) in CHOICES.iter().enumerate() {
             let choice = layout.choices[index];
-            draw_choice(frame, choice, label, focused && self.selection == index);
-            hover.paint(frame, choice);
+            draw_choice(
+                frame,
+                choice,
+                label,
+                focused && self.selection == index,
+                theme,
+            );
+            hover.paint(frame, choice, theme);
         }
 
         if layout.hints.is_empty() {
@@ -207,22 +220,22 @@ impl FilePermissionPrompt {
         }
 
         let hints = if layout.hints.height > 1 {
-            let mut navigation = theme::shortcuts(&[("Tab", "move")]);
+            let mut navigation = theme.shortcuts(&[("Tab", "move")]);
             if max_scroll > 0 {
                 navigation.push_span("  ");
-                navigation.extend(theme::shortcuts(&[("↑/↓", "scroll")]).spans);
+                navigation.extend(theme.shortcuts(&[("↑/↓", "scroll")]).spans);
             }
 
             vec![
                 navigation,
-                theme::shortcuts(&[("Enter", "choose"), ("Esc", "deny")]),
+                theme.shortcuts(&[("Enter", "choose"), ("Esc", "deny")]),
             ]
         } else {
             let mut hints =
-                theme::shortcuts(&[("Tab", "move"), ("Enter", "choose"), ("Esc", "deny")]);
+                theme.shortcuts(&[("Tab", "move"), ("Enter", "choose"), ("Esc", "deny")]);
             if max_scroll > 0 {
                 hints.push_span("  ");
-                hints.extend(theme::shortcuts(&[("↑/↓", "scroll")]).spans);
+                hints.extend(theme.shortcuts(&[("↑/↓", "scroll")]).spans);
             }
 
             vec![hints]
