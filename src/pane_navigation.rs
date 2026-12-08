@@ -72,16 +72,6 @@ impl App {
         true
     }
 
-    pub(super) fn draw_divider_hover(&self, frame: &mut ratatui::Frame, layout: &WorkspaceLayout) {
-        let hover = self.workspace_hover();
-        if let Some(handle) = divider_handles(layout)
-            .into_iter()
-            .find(|handle| hover.contains(handle.area))
-        {
-            hover.paint(frame, handle.area);
-        }
-    }
-
     fn resize_dragged_pane(&mut self, drag: PaneDrag, position: Position) {
         let (pointer, minimum_before, minimum_after) = match drag.divider {
             PaneDivider::Preview => (position.x, MIN_PANE_WIDTH, MIN_PANE_WIDTH),

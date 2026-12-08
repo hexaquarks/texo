@@ -237,7 +237,7 @@ impl Assistant {
                     .style(theme::muted()),
                 maximize,
             );
-            hover.paint(frame, maximize);
+            hover.paint_shortcut(frame, maximize);
         }
         if !self.permission_pending()
             && let Some(panel) = &self.permissions_panel

@@ -6,7 +6,11 @@ use ratatui::{
 use texo::theme;
 
 const HOVER_BACKGROUND: Color = Color::Rgb(54, 61, 83);
-const HOVER_ACTIVE_BACKGROUND: Color = Color::Rgb(221, 232, 255);
+const HOVER_KEYCAP: Color = Color::Rgb(51, 54, 64);
+const HOVER_ACCENT: Color = Color::Rgb(154, 192, 252);
+const HOVER_GREEN: Color = Color::Rgb(180, 235, 175);
+const HOVER_LAVENDER: Color = Color::Rgb(215, 183, 251);
+const HOVER_ERROR: Color = Color::Rgb(248, 157, 181);
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Hover(Option<Position>);
@@ -37,14 +41,31 @@ impl Hover {
         let buffer = frame.buffer_mut();
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
-            // Keep existing foreground colors and focus markers. Filled buttons with
-            // dark text need a light hover background to retain contrast.
-            cell.bg = if cell.fg == theme::BACKGROUND || cell.bg == theme::ACCENT {
-                HOVER_ACTIVE_BACKGROUND
-            } else {
-                HOVER_BACKGROUND
+            // Keep the fill hue that identifies buttons and selected controls.
+            cell.bg = match cell.bg {
+                theme::ACCENT => HOVER_ACCENT,
+                theme::GREEN => HOVER_GREEN,
+                theme::LAVENDER => HOVER_LAVENDER,
+                theme::ERROR => HOVER_ERROR,
+                _ => HOVER_BACKGROUND,
             };
             if cell.fg == theme::MUTED {
+                cell.fg = theme::TEXT;
+            }
+        }
+    }
+
+    pub(crate) fn paint_shortcut(self, frame: &mut Frame, area: Rect) {
+        if !self.contains(area) {
+            return;
+        }
+
+        let buffer = frame.buffer_mut();
+        for position in area.intersection(buffer.area).positions() {
+            let cell = &mut buffer[position];
+            if cell.bg == theme::KEYCAP {
+                cell.bg = HOVER_KEYCAP;
+            } else if cell.fg == theme::MUTED {
                 cell.fg = theme::TEXT;
             }
         }

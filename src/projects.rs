@@ -292,7 +292,7 @@ impl Projects {
                 Paragraph::new(theme::shortcuts(&[("m", "Manage")])).style(theme::text()),
                 manage,
             );
-            hover.paint(frame, manage);
+            hover.paint_shortcut(frame, manage);
         } else if inner.height > HEADER_HEIGHT {
             let note = if !self.catalog.warnings.is_empty() {
                 format!("{} invalid projects", self.catalog.warnings.len())

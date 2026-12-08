@@ -169,7 +169,6 @@ impl App {
         self.draw_diagnostics(frame, &layout);
 
         self.draw_status_bar(frame, &layout);
-        self.draw_divider_hover(frame, &layout);
 
         // Match the input router's precedence, even when two dialogs coexist.
         let hover = self.hover;
@@ -333,7 +332,7 @@ impl App {
         for (rect, item) in bar.items {
             let actionable = item.action.is_some() && rect.width == item.width();
             frame.render_widget(Paragraph::new(item.line).style(theme::muted()), rect);
-            hover.when(actionable).paint(frame, rect);
+            hover.when(actionable).paint_shortcut(frame, rect);
         }
     }
 
@@ -447,7 +446,7 @@ impl App {
                 Paragraph::new(self.editor_maximize_hint(area)).style(theme::muted()),
                 button,
             );
-            self.workspace_hover().paint(frame, button);
+            self.workspace_hover().paint_shortcut(frame, button);
         }
     }
 

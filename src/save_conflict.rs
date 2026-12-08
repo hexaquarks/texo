@@ -161,7 +161,8 @@ impl SaveConflict {
             layout.preserve,
         );
         frame.render_widget(theme::shortcuts(&[("l", "Load from disk…")]), layout.reload);
-        hover.paint_each(frame, [layout.preserve, layout.reload]);
+        hover.paint_shortcut(frame, layout.preserve);
+        hover.paint_shortcut(frame, layout.reload);
 
         let help = if self.message.is_empty() {
             theme::shortcuts(&[("Arrows", "Scroll"), ("Esc", "Keep editing")])
