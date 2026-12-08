@@ -1,6 +1,7 @@
 use super::test_support::*;
 use super::*;
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, layout::Position};
+use texo::theme;
 
 #[test]
 fn focus_changes_only_invalidate_preview_placement_when_layout_changes() -> anyhow::Result<()> {
@@ -331,5 +332,98 @@ fn review_keeps_operation_errors_visible_and_prefix_help_accessible() -> anyhow:
     assert!(screen.contains("Shortcuts"));
     assert!(!screen.contains("Select pane"));
     assert!(screen.contains(&app.session.status));
+    Ok(())
+}
+
+#[test]
+fn modal_backdrop_dims_workspace_and_restores_it_on_cancel() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 160, 45);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    let footer = Position::new(0, area.bottom() - 1);
+
+    terminal.draw(|frame| app.draw(frame))?;
+    let workspace = terminal.backend().buffer()[footer].clone();
+
+    app.open_settings();
+    terminal.draw(|frame| app.draw(frame))?;
+    let buffer = terminal.backend().buffer();
+    assert_ne!(buffer[footer].fg, workspace.fg);
+    assert_ne!(buffer[footer].bg, workspace.bg);
+    assert_eq!(buffer[footer].symbol(), workspace.symbol());
+    assert_eq!(
+        buffer[SettingsDialog::area(area).as_position()].fg,
+        theme::ACCENT
+    );
+
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        area,
+    );
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(terminal.backend().buffer()[footer], workspace);
+
+    Ok(())
+}
+
+#[test]
+fn modal_backdrop_follows_login_and_settings_precedence() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 160, 45);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    let footer = Position::new(0, area.bottom() - 1);
+    let chat = super::workspace_view::pane_content(app.workspace_layout(area).assistant);
+    let login_corner = Position::new(chat.x, chat.bottom() - 1);
+    assert!(!SettingsDialog::area(area).contains(login_corner));
+
+    terminal.draw(|frame| app.draw(frame))?;
+    let workspace_footer = terminal.backend().buffer()[footer].clone();
+
+    app.session.assistant.input.insert_str("/login");
+    app.session
+        .assistant
+        .submit(String::new(), &app.session.editor.path, None, None)?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let buffer = terminal.backend().buffer();
+    let dimmed_footer = buffer[footer].clone();
+    assert_ne!(dimmed_footer.bg, workspace_footer.bg);
+    assert_eq!(buffer[login_corner].bg, theme::DIALOG_BACKGROUND);
+
+    app.open_settings();
+    terminal.draw(|frame| app.draw(frame))?;
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[footer], dimmed_footer);
+    assert_ne!(buffer[login_corner].bg, theme::DIALOG_BACKGROUND);
+
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        area,
+    );
+    assert!(app.session.assistant.login_open());
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(
+        terminal.backend().buffer()[login_corner].bg,
+        theme::DIALOG_BACKGROUND
+    );
+
+    Ok(())
+}
+
+#[test]
+fn inline_chat_permissions_keep_the_workspace_at_full_brightness() -> anyhow::Result<()> {
+    let (directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 160, 45);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    let footer = Position::new(0, area.bottom() - 1);
+
+    terminal.draw(|frame| app.draw(frame))?;
+    let workspace_footer = terminal.backend().buffer()[footer].clone();
+
+    app.session
+        .assistant
+        .open_permissions_panel(&directory.path().join("config.toml"));
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(terminal.backend().buffer()[footer], workspace_footer);
+
     Ok(())
 }

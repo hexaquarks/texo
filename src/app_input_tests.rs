@@ -2917,7 +2917,10 @@ fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> any
     );
     terminal.draw(|frame| app.draw(frame))?;
     assert!(app.settings.is_some());
-    assert_eq!(terminal.backend().buffer()[settings], original);
+    let mut backdrop_keycap = original.clone();
+    backdrop_keycap.fg = theme::modal_backdrop_color(original.fg);
+    backdrop_keycap.bg = theme::modal_backdrop_color(original.bg);
+    assert_eq!(terminal.backend().buffer()[settings], backdrop_keycap);
 
     app.handle_event(Event::FocusLost, area);
     app.handle_event(

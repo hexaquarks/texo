@@ -53,16 +53,20 @@ fn image_area(app: &App, area: Rect) -> Rect {
         .inner(Margin::new(theme::PANEL_PADDING, 1))
 }
 
-fn assert_image_matches(before: &Buffer, after: &Buffer, image: Rect, covered: Rect) {
+fn assert_image_cells(before: &Buffer, after: &Buffer, image: Rect, covered: Rect, backdrop: bool) {
     for y in image.y..image.bottom() {
         for x in image.x..image.right() {
-            if !covered.contains(Position::new(x, y)) {
-                assert_eq!(
-                    before[(x, y)],
-                    after[(x, y)],
-                    "PDF changed outside the dialog at {x},{y}"
-                );
+            if covered.contains(Position::new(x, y)) {
+                continue;
             }
+
+            let mut expected = before[(x, y)].clone();
+            if backdrop && !expected.symbol().contains(KITTY_IMAGE_PLACEHOLDER) {
+                expected.fg = theme::modal_backdrop_color(expected.fg);
+                expected.bg = theme::modal_backdrop_color(expected.bg);
+            }
+
+            assert_eq!(after[(x, y)], expected, "Unexpected PDF cell at {x},{y}");
         }
     }
 }
@@ -113,7 +117,7 @@ fn only_inline_graphics_need_a_clear_when_an_overlay_closes() -> anyhow::Result<
 
 #[test]
 #[ignore = "requires Poppler"]
-fn settings_preserve_visible_pdf_cells_and_do_not_emit_a_screen_clear() -> anyhow::Result<()> {
+fn settings_dim_basic_pdf_cells_and_preserve_kitty_without_a_screen_clear() -> anyhow::Result<()> {
     for protocol in [ProtocolType::Kitty, ProtocolType::Halfblocks] {
         for area in [
             Rect::new(0, 0, 160, 50),
@@ -143,11 +147,11 @@ fn settings_preserve_visible_pdf_cells_and_do_not_emit_a_screen_clear() -> anyho
             set_settings_open(&mut app, area, true);
             let during = draw(&mut app, &mut terminal)?;
             let image = image_area(&app, area);
-            assert_image_matches(&before, &during, image, SettingsDialog::area(area));
+            assert_image_cells(&before, &during, image, SettingsDialog::area(area), true);
 
             set_settings_open(&mut app, area, false);
             let after = draw(&mut app, &mut terminal)?;
-            assert_image_matches(&before, &after, image, Rect::default());
+            assert_image_cells(&before, &after, image, Rect::default(), false);
 
             let output = wire_since(&mut wire, start)?;
             let screen_clear = Clear(ClearType::All).to_string();
@@ -196,7 +200,7 @@ fn a_new_page_waits_behind_settings_without_losing_its_first_upload() -> anyhow:
     let start = wire.metadata()?.len();
     let during = draw(&mut app, &mut terminal)?;
     assert!(app.session.preview.is_preparing());
-    assert_image_matches(&before, &during, image, covered);
+    assert_image_cells(&before, &during, image, covered, true);
     assert!(!wire_since(&mut wire, start)?.contains("a=T"));
 
     set_settings_open(&mut app, area, false);
@@ -247,7 +251,7 @@ fn a_completed_proposal_keeps_current_pdf_visible_until_settings_closes() -> any
     let during = draw(&mut app, &mut terminal)?;
 
     assert!(!app.session.proposed_preview.has_presented_image());
-    assert_image_matches(&before, &during, image, SettingsDialog::area(area));
+    assert_image_cells(&before, &during, image, SettingsDialog::area(area), true);
     assert!(!wire_since(&mut wire, start)?.contains("a=T"));
 
     set_settings_open(&mut app, area, false);
@@ -267,7 +271,7 @@ fn a_completed_proposal_keeps_current_pdf_visible_until_settings_closes() -> any
 
 #[test]
 #[ignore = "requires Poppler"]
-fn shortcuts_preserve_cached_pdf_pixels_without_uploading_again() -> anyhow::Result<()> {
+fn shortcuts_keep_cached_pdf_visible_without_uploading_again() -> anyhow::Result<()> {
     for protocol in [ProtocolType::Kitty, ProtocolType::Halfblocks] {
         let (_directory, mut app) = application()?;
         let area = Rect::new(0, 0, 160, 50);
@@ -294,13 +298,13 @@ fn shortcuts_preserve_cached_pdf_pixels_without_uploading_again() -> anyhow::Res
 
         app.handle_prefix_action(KeyCode::Char('?'), area);
         let during = draw(&mut app, &mut terminal)?;
-        assert_image_matches(&before, &during, image, app.shortcut_modal_area(area));
+        assert_image_cells(&before, &during, image, app.shortcut_modal_area(area), true);
         app.handle_event(
             Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
             area,
         );
         let after = draw(&mut app, &mut terminal)?;
-        assert_image_matches(&before, &after, image, Rect::default());
+        assert_image_cells(&before, &after, image, Rect::default(), false);
         assert!(app.workspace_expansion == Some(Focus::Preview));
 
         let output = wire_since(&mut wire, start)?;
