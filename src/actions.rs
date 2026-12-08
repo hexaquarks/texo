@@ -131,7 +131,7 @@ impl ActionMenu {
         Some(self.selected())
     }
 
-    pub fn draw(&mut self, frame: &mut Frame) {
+    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
         let [area, choices, help] = self.layout(frame.area());
         frame.render_widget(Clear, area);
         let title = Line::styled(format!(" {} ", self.title), theme::dialog_title());
@@ -171,6 +171,7 @@ impl ActionMenu {
             .style(theme::dialog())
             .highlight_symbol("› ");
         frame.render_stateful_widget(list, choices, &mut self.state);
+        hover.rows(frame, choices, self.state.offset(), self.entries.len());
         if self.context.is_some() {
             frame.render_widget(
                 Block::default()
@@ -435,13 +436,14 @@ impl ExportDialog {
         None
     }
 
-    pub fn draw(&mut self, frame: &mut Frame) {
+    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
         let layout = self.layout(frame.area());
         self.completion.draw_form(
             frame,
             &layout,
             "Export PDF",
             self.focus == ExportControl::Folder,
+            hover,
         );
         frame.render_widget(
             Paragraph::new(self.context.as_str()).style(theme::muted()),
@@ -479,6 +481,8 @@ impl ExportDialog {
             focus,
             self.overwrite_path.is_some(),
         );
+        hover.paint_each(frame, [layout.row(2, 4), layout.row(7, 4)]);
+        hover.paint_each(frame, layout.buttons);
     }
 }
 
@@ -514,7 +518,7 @@ mod tests {
 
         let mut menu = ActionMenu::for_resume("Example");
         let mut terminal = Terminal::new(TestBackend::new(80, 30))?;
-        terminal.draw(|frame| menu.draw(frame))?;
+        terminal.draw(|frame| menu.draw(frame, Default::default()))?;
         let [_, choices, help] = menu.layout(terminal.backend().buffer().area);
 
         assert!(
@@ -660,7 +664,7 @@ mod tests {
         dialog.handle_event(Event::Paste("Rep".into()), screen);
         dialog.handle_event(key(KeyCode::Tab), screen);
 
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
         let reports = terminal.backend().to_string();
         assert_eq!(dialog.folder.lines(), &["Reports/"]);
         assert!(
@@ -672,7 +676,7 @@ mod tests {
         dialog.handle_event(key(KeyCode::Up), screen);
         dialog.handle_event(key(KeyCode::Tab), screen);
         assert!(dialog.handle_event(key(KeyCode::Enter), screen).is_none());
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
         let current = terminal.backend().to_string();
         assert_eq!(dialog.folder.lines(), &["Reports/Current/"]);
         assert!(
@@ -689,7 +693,7 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert!(dialog.handle_event(click_january, screen).is_none());
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
         assert_eq!(dialog.folder.lines(), &["Reports/Current/January/"]);
         assert!(terminal.backend().to_string().contains("Final/"));
         Ok(())
@@ -716,7 +720,7 @@ mod tests {
         dialog.handle_event(key(KeyCode::BackTab), screen);
         dialog.folder.select_all();
         dialog.handle_event(key(KeyCode::Char('S')), screen);
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
         let initial = terminal.backend().to_string();
         for suffix in [" A/", " B/", " C/", " D/"] {
             assert!(initial.contains(suffix), "{initial}");
@@ -727,7 +731,7 @@ mod tests {
         for _ in 0..5 {
             dialog.handle_event(key(KeyCode::Down), screen);
         }
-        terminal.draw(|frame| dialog.draw(frame))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
         let scrolled = terminal.backend().to_string();
         assert!(scrolled.contains(" E/"));
         assert!(!scrolled.contains(" A/"));
@@ -775,13 +779,13 @@ mod tests {
         let mut export = ExportDialog::new(Path::new("/tmp/main.tex"), None);
         for (width, height) in [(100, 30), (40, 16), (20, 8), (1, 1)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height))?;
-            terminal.draw(|frame| menu.draw(frame))?;
-            terminal.draw(|frame| export.draw(frame))?;
+            terminal.draw(|frame| menu.draw(frame, Default::default()))?;
+            terminal.draw(|frame| export.draw(frame, Default::default()))?;
         }
 
         let screen = Rect::new(0, 0, 100, 30);
         let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height))?;
-        terminal.draw(|frame| menu.draw(frame))?;
+        terminal.draw(|frame| menu.draw(frame, Default::default()))?;
         let [_, choices, _] = menu.layout(screen);
         assert!(menu.click(screen, choices.x, choices.bottom()).is_none());
         Ok(())

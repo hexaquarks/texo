@@ -157,7 +157,7 @@ impl FilePermissionPrompt {
         rows.saturating_sub(area.height)
     }
 
-    pub fn draw(&self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub fn draw(&self, frame: &mut Frame, area: Rect, focused: bool, hover: crate::hover::Hover) {
         let compact = self.is_pdf_import();
         let layout = PromptLayout::new(area, compact);
         frame.render_widget(
@@ -197,12 +197,9 @@ impl FilePermissionPrompt {
             dialog_ui::choice_button
         };
         for (index, &(_, label)) in CHOICES.iter().enumerate() {
-            draw_choice(
-                frame,
-                layout.choices[index],
-                label,
-                focused && self.selection == index,
-            );
+            let choice = layout.choices[index];
+            draw_choice(frame, choice, label, focused && self.selection == index);
+            hover.paint(frame, choice);
         }
 
         if layout.hints.is_empty() {

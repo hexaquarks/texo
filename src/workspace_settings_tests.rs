@@ -799,7 +799,12 @@ fn path_completion_in_settings_switches_to_a_matching_folder() -> anyhow::Result
     app.handle_event(Event::Paste(prefix), screen);
 
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height))?;
-    terminal.draw(|frame| app.settings.as_ref().unwrap().draw(frame))?;
+    terminal.draw(|frame| {
+        app.settings
+            .as_ref()
+            .unwrap()
+            .draw(frame, Default::default())
+    })?;
     let rendered = terminal.backend().to_string();
     assert!(rendered.contains("Team resumes/"));
     assert!(!rendered.contains("Team notes.tex"));

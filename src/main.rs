@@ -12,6 +12,7 @@ mod dialog_ui;
 mod editor;
 mod file_permission_prompt;
 mod history;
+mod hover;
 mod keybindings;
 mod label_dialog;
 mod login;

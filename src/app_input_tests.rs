@@ -2324,7 +2324,20 @@ fn pdf_link_click_opens_only_on_release_and_never_after_dragging() -> anyhow::Re
         assert!(!app.session.preview.is_preparing());
         assert!(app.focus == original_focus);
         assert_eq!(app.terminal_cursor_style(), original_cursor_style);
-        assert_eq!(terminal.backend().buffer(), &original_frame);
+
+        let frame = terminal.backend().buffer();
+        if position == pointer {
+            let heading_y = body.y - 1;
+            let heading: String = (body.x..body.right())
+                .map(|x| frame[(x, heading_y)].symbol())
+                .collect();
+            assert_eq!(heading.trim(), "https://example.com/icon");
+            for cell in area.positions().filter(|cell| cell.y != heading_y) {
+                assert_eq!(frame[cell], original_frame[cell]);
+            }
+        } else {
+            assert_eq!(frame, &original_frame);
+        }
     }
 
     app.session.status.clear();
@@ -2341,6 +2354,14 @@ fn pdf_link_click_opens_only_on_release_and_never_after_dragging() -> anyhow::Re
     );
 
     app.session.status.clear();
+    app.handle_event(
+        mouse(MouseEventKind::Down(MouseButton::Left), pointer),
+        area,
+    );
+    app.handle_event(mouse(MouseEventKind::Moved, pointer), area);
+    app.handle_event(mouse(MouseEventKind::Up(MouseButton::Left), pointer), area);
+    assert!(app.session.status.is_empty());
+
     app.handle_event(
         mouse(MouseEventKind::Down(MouseButton::Left), pointer),
         area,
@@ -2785,5 +2806,54 @@ fn pane_drag_ignores_tree_and_overlays_and_ends_when_terminal_resizes() -> anyho
         area,
     );
     assert!(app.pane_drag.is_none());
+    Ok(())
+}
+
+#[test]
+fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> anyhow::Result<()> {
+    use ratatui::layout::Position;
+
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let layout = app.workspace_layout(area);
+    let settings = (0..area.width)
+        .map(|x| Position::new(x, layout.status.y))
+        .find(|&point| app.footer_action(&layout, point) == Some('s'))
+        .expect("visible Settings action");
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+
+    terminal.draw(|frame| app.draw(frame))?;
+    let original = terminal.backend().buffer()[settings].clone();
+    pane_mouse(
+        &mut app,
+        MouseEventKind::Moved,
+        settings.x,
+        settings.y,
+        area,
+    );
+    terminal.draw(|frame| app.draw(frame))?;
+
+    assert_ne!(terminal.backend().buffer()[settings], original);
+    assert!(app.settings.is_none());
+    assert!(app.focus == Focus::Editor);
+
+    pane_mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        settings.x,
+        settings.y,
+        area,
+    );
+    terminal.draw(|frame| app.draw(frame))?;
+    assert!(app.settings.is_some());
+    assert_eq!(terminal.backend().buffer()[settings], original);
+
+    app.handle_event(Event::FocusLost, area);
+    app.handle_event(
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        area,
+    );
+    terminal.draw(|frame| app.draw(frame))?;
+    assert_eq!(terminal.backend().buffer()[settings], original);
     Ok(())
 }

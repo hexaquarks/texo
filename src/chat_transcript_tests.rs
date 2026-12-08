@@ -278,6 +278,42 @@ fn wrapped_link_clicks_open_a_url_but_dragging_copies_displayed_text() {
 }
 
 #[test]
+fn hovered_link_highlights_the_clickable_label_without_tinting_the_transcript() {
+    let mut assistant = Assistant::new();
+    assistant.messages.push(Message::reply(
+        "See [**界 link**](https://example.com) for details.".into(),
+    ));
+    let mut terminal = Terminal::new(TestBackend::new(80, 8)).unwrap();
+    let first_link_cell = Position::new(7, 0);
+    let text_before = Position::new(6, 0);
+    let destination = Position::new(16, 0);
+    let text_after = Position::new(37, 0);
+
+    terminal
+        .draw(|frame| {
+            assistant.draw_history(frame, frame.area());
+            let pointer = Position::new(first_link_cell.x + 1, first_link_cell.y);
+            assistant
+                .transcript
+                .paint_hovered_link(frame, &assistant.messages, Hover::at(pointer));
+        })
+        .unwrap();
+
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[first_link_cell].symbol(), "界");
+    assert_eq!(buffer[destination].symbol(), "h");
+    assert_eq!(buffer[text_after].symbol(), "f");
+    assert_eq!(buffer[text_before].bg, buffer[text_after].bg);
+    assert_ne!(buffer[first_link_cell].bg, buffer[text_before].bg);
+    assert_eq!(buffer[first_link_cell].bg, buffer[destination].bg);
+    assert!(
+        buffer[first_link_cell]
+            .modifier
+            .contains(Modifier::BOLD | Modifier::UNDERLINED)
+    );
+}
+
+#[test]
 fn mouse_gestures_over_padding_and_unsafe_links_do_not_open_anything() {
     let mut assistant = Assistant::new();
     assistant.messages.push(Message::reply(

@@ -139,9 +139,18 @@ impl Projects {
     }
 
     pub fn select_at(&mut self, area: Rect, row: u16) -> bool {
+        let Some((index, _)) = self.row_at(area, row) else {
+            return false;
+        };
+        self.state.select(Some(index));
+        self.history_focused = false;
+        true
+    }
+
+    fn row_at(&self, area: Rect, row: u16) -> Option<(usize, Rect)> {
         let content = list_area(area);
         if row < content.y || row >= content.bottom() {
-            return false;
+            return None;
         }
         let mut item_row = content.y;
         for (index, project) in self
@@ -152,14 +161,16 @@ impl Projects {
             .skip(self.state.offset())
         {
             let height = project_height(project);
+            if item_row.saturating_add(height) > content.bottom() {
+                break;
+            }
             if row < item_row.saturating_add(height) {
-                self.state.select(Some(index));
-                self.history_focused = false;
-                return true;
+                let item = Rect::new(content.x, item_row, content.width, height);
+                return Some((index, item));
             }
             item_row = item_row.saturating_add(height);
         }
-        false
+        None
     }
 
     pub fn manage_button(&self, area: Rect) -> Rect {
@@ -191,6 +202,7 @@ impl Projects {
         resumes: Rect,
         files: Rect,
         focused: bool,
+        hover: crate::hover::Hover,
         build_state: impl Fn(&Path) -> BuildState,
     ) {
         let animation_frame =
@@ -267,12 +279,20 @@ impl Projects {
             &mut self.state,
         );
 
+        if let Some(position) = hover.position()
+            && let Some((_, row)) = self.row_at(resumes, position.y)
+        {
+            hover.paint(frame, row);
+        }
+        hover.paint(frame, Self::new_button(resumes));
+
         let manage = self.manage_button(resumes);
         if !manage.is_empty() {
             frame.render_widget(
                 Paragraph::new(theme::shortcuts(&[("m", "Manage")])).style(theme::text()),
                 manage,
             );
+            hover.paint(frame, manage);
         } else if inner.height > HEADER_HEIGHT {
             let note = if !self.catalog.warnings.is_empty() {
                 format!("{} invalid projects", self.catalog.warnings.len())
@@ -354,7 +374,14 @@ mod tests {
             (BuildState::Failed, "●", theme::ERROR),
         ] {
             terminal.draw(|frame| {
-                projects.draw(frame, area, Rect::default(), true, |_| state);
+                projects.draw(
+                    frame,
+                    area,
+                    Rect::default(),
+                    true,
+                    Default::default(),
+                    |_| state,
+                );
             })?;
             let marker = &terminal.backend().buffer()[(CONTENT_INSET + 1, list_area(area).y)];
             assert_eq!(marker.symbol(), symbol);
@@ -381,7 +408,14 @@ mod tests {
         let area = Rect::new(0, 0, 24, 18);
         let mut terminal = Terminal::new(TestBackend::new(24, 18))?;
         terminal.draw(|frame| {
-            projects.draw(frame, area, Rect::default(), true, |_| BuildState::Empty)
+            projects.draw(
+                frame,
+                area,
+                Rect::default(),
+                true,
+                Default::default(),
+                |_| BuildState::Empty,
+            )
         })?;
         let buffer = terminal.backend().buffer();
         let name_row = list_area(area).y + ITEM_HEIGHT;
@@ -415,12 +449,25 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(size.0, size.1))?;
             let area = Rect::new(0, 0, size.0, size.1);
             terminal.draw(|frame| {
-                projects.draw(frame, area, Rect::default(), true, |_| BuildState::Empty)
+                projects.draw(
+                    frame,
+                    area,
+                    Rect::default(),
+                    true,
+                    Default::default(),
+                    |_| BuildState::Empty,
+                )
             })?;
-            if list_area(area).height > 0 {
-                let expected = projects.catalog.projects[projects.state.offset()].document();
-                assert!(projects.select_at(area, list_area(area).y));
-                assert_eq!(projects.selected_path(), Some(expected));
+            let list = list_area(area);
+            if list.height > 0 && list.width > 1 {
+                let marker = terminal.backend().buffer()[(list.x + 1, list.y)].symbol();
+                if marker == "○" {
+                    let expected = projects.catalog.projects[projects.state.offset()].document();
+                    assert!(projects.select_at(area, list.y));
+                    assert_eq!(projects.selected_path(), Some(expected));
+                } else {
+                    assert!(!projects.select_at(area, list.y));
+                }
             }
         }
         Ok(())
@@ -440,7 +487,14 @@ mod tests {
         let area = Rect::new(0, 0, 16, 14);
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
         terminal.draw(|frame| {
-            projects.draw(frame, area, Rect::default(), true, |_| BuildState::Empty)
+            projects.draw(
+                frame,
+                area,
+                Rect::default(),
+                true,
+                Default::default(),
+                |_| BuildState::Empty,
+            )
         })?;
         let buffer = terminal.backend().buffer();
         let row_text = |row| {
@@ -476,8 +530,11 @@ mod tests {
         let files = Rect::new(0, 18, 24, 14);
         let mut terminal = Terminal::new(TestBackend::new(24, 32))?;
 
-        terminal
-            .draw(|frame| projects.draw(frame, resumes, files, false, |_| BuildState::Empty))?;
+        terminal.draw(|frame| {
+            projects.draw(frame, resumes, files, false, Default::default(), |_| {
+                BuildState::Empty
+            })
+        })?;
         let buffer = terminal.backend().buffer();
         let rows: Vec<String> = (0..32)
             .map(|y| (0..24).map(|x| buffer[(x, y)].symbol()).collect())
@@ -519,7 +576,11 @@ mod tests {
             theme::SELECTION
         );
 
-        terminal.draw(|frame| projects.draw(frame, resumes, files, true, |_| BuildState::Empty))?;
+        terminal.draw(|frame| {
+            projects.draw(frame, resumes, files, true, Default::default(), |_| {
+                BuildState::Empty
+            })
+        })?;
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(CONTENT_INSET, list_area(resumes).y)].bg,

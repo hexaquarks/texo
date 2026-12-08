@@ -114,6 +114,12 @@ impl App {
             Paragraph::new(labels[1].as_str()).style(export_style),
             buttons[1],
         );
+        let hover = self.workspace_hover();
+        let can_rebuild_history = self.session.history.view.is_some();
+        hover
+            .when(compile_enabled || can_rebuild_history)
+            .paint(frame, buttons[0]);
+        hover.when(export_enabled).paint(frame, buttons[1]);
     }
 }
 

@@ -136,12 +136,14 @@ impl App {
         frame.render_widget(Block::default().style(theme::text()), area);
 
         let layout = self.workspace_layout(area);
+        let hover = self.workspace_hover();
         if self.projects_visible {
             self.projects.draw(
                 frame,
                 layout.projects,
                 layout.files,
                 self.focus == Focus::Projects,
+                hover,
                 |path| {
                     if path == self.session.editor.path {
                         self.session.build_state()
@@ -167,34 +169,57 @@ impl App {
         self.draw_diagnostics(frame, &layout);
 
         self.draw_status_bar(frame, &layout);
+        self.draw_divider_hover(frame, &layout);
+
+        // Match the input router's precedence, even when two dialogs coexist.
+        let hover = self.hover;
+        let quit = self.quit_dialog.is_some();
+        let conflict = self.save_conflict.is_some();
+        let history = self.session.history.dialog.is_some();
+        let details = self.diagnostic_details_open();
+        let shortcuts = self.shortcuts_open;
+        let label = self.label_dialog.is_some();
+        let project = self.project_dialog.is_some();
+        let settings = self.settings.is_some();
+        let export = self.export.is_some();
+        let upper_modal = quit || conflict || history || shortcuts || details;
+        let lower_modal = upper_modal || label || project || settings;
+        let login = self.session.assistant.login_open();
 
         if let Some(menu) = &mut self.actions {
-            menu.draw(frame);
+            menu.draw(frame, hover.when(!lower_modal && !login && !export));
         }
         if let Some(export) = &mut self.export {
-            export.draw(frame);
+            export.draw(frame, hover.when(!lower_modal && !login));
         }
         if let Some(settings) = &self.settings {
-            settings.draw(frame);
+            settings.draw(frame, hover.when(!upper_modal && !label && !project));
         }
         if let Some(dialog) = &mut self.label_dialog {
-            dialog.draw(frame);
+            dialog.draw(frame, hover.when(!upper_modal));
         }
         if let Some(dialog) = &mut self.project_dialog {
-            dialog.draw(frame, &self.session.preview);
+            dialog.draw(
+                frame,
+                &self.session.preview,
+                hover.when(!upper_modal && !label),
+            );
         }
-        if self.diagnostic_details_open() {
-            self.draw_diagnostic_details(frame);
+        if details {
+            self.draw_diagnostic_details(
+                frame,
+                hover.when(!quit && !conflict && !history && !shortcuts),
+            );
         }
-        self.draw_history_dialog(frame);
-        if self.shortcuts_open {
-            self.draw_shortcut_help(frame);
+        self.draw_history_dialog(frame, hover.when(!quit && !conflict));
+        if shortcuts {
+            self.draw_shortcut_help(frame, hover.when(!quit && !conflict && !history));
         }
         if let Some(conflict) = &self.save_conflict {
-            conflict.draw(frame);
+            conflict.draw(frame, hover.when(!quit));
         }
         if let Some(dialog) = &self.quit_dialog {
-            dialog.draw(frame);
+            dialog.draw(frame, hover);
         }
     }
 
@@ -284,6 +309,11 @@ impl App {
             })
     }
 
+    pub(super) fn workspace_hover(&self) -> crate::hover::Hover {
+        self.hover
+            .when(!self.overlay_open() && !self.session.assistant.login_open())
+    }
+
     fn draw_status_bar(&self, frame: &mut Frame, layout: &WorkspaceLayout) {
         let bar = self.status_bar(layout);
         frame.render_widget(
@@ -299,8 +329,11 @@ impl App {
             );
         }
 
+        let hover = self.workspace_hover();
         for (rect, item) in bar.items {
+            let actionable = item.action.is_some() && rect.width == item.width();
             frame.render_widget(Paragraph::new(item.line).style(theme::muted()), rect);
+            hover.when(actionable).paint(frame, rect);
         }
     }
 
@@ -414,6 +447,7 @@ impl App {
                 Paragraph::new(self.editor_maximize_hint(area)).style(theme::muted()),
                 button,
             );
+            self.workspace_hover().paint(frame, button);
         }
     }
 
@@ -459,6 +493,8 @@ impl App {
             && !self.session.assistant.login_open()
             && !self.session.assistant.permissions_panel_open()
             && !self.session.assistant.permission_pending();
+        let hover = self.hover.when(!self.overlay_open());
+        let can_maximize = self.session.proposal_review.is_none();
         self.session.assistant.draw(
             frame,
             area,
@@ -466,6 +502,8 @@ impl App {
             self.pane_is_expanded(Focus::Assistant),
             &self.prefix.label(),
             reviewing,
+            can_maximize,
+            hover,
         );
 
         if reviewing {
@@ -489,6 +527,7 @@ impl App {
                         .style(Style::default().fg(color).bg(theme::SELECTION).bold()),
                     button,
                 );
+                self.workspace_hover().paint(frame, button);
             }
         }
     }
@@ -572,6 +611,7 @@ impl App {
         };
         let zoom = self.active_preview().zoom_percent();
         let title = format!(" {state}  {page} · {zoom}%");
+        let link_destination = self.hovered_pdf_link().map(str::to_owned);
 
         let compact_title = if state == "PDF failed" {
             " PDF failed".into()
@@ -586,6 +626,7 @@ impl App {
             title,
             compact_title,
             self.focus == Focus::Preview && !self.active_preview().uses_basic_rendering(),
+            link_destination.as_deref(),
         );
 
         if self.session.proposal_review.is_some() {
@@ -599,8 +640,14 @@ impl App {
                     theme::muted()
                 };
                 frame.render_widget(Paragraph::new(text).style(style), tab);
+                self.workspace_hover().paint(frame, tab);
             }
         }
+    }
+
+    pub(super) fn hovered_pdf_link(&mut self) -> Option<&str> {
+        let position = self.workspace_hover().position()?;
+        self.active_preview().link_at(position)
     }
 
     pub(super) fn draw_diagnostics(&self, frame: &mut Frame, layout: &WorkspaceLayout) {
@@ -705,11 +752,20 @@ impl App {
                 .wrap(Wrap { trim: false }),
             body_area,
         );
+        let hover = self.workspace_hover();
+        hover
+            .when(
+                current
+                    && problem.editor_line().is_some()
+                    && self.session.proposal_review.is_none(),
+            )
+            .paint(frame, body_area);
         for (rect, _, label) in actions {
             frame.render_widget(
                 Paragraph::new(label).style(theme::muted().bg(theme::ELEVATED)),
                 rect,
             );
+            hover.paint(frame, rect);
         }
     }
 }
@@ -720,6 +776,7 @@ fn draw_preview_title(
     title: String,
     compact_title: String,
     focused: bool,
+    link_destination: Option<&str>,
 ) {
     let mut title_area = area;
     if focused {
@@ -745,6 +802,13 @@ fn draw_preview_title(
         frame.render_widget(Paragraph::new(hint).style(theme::muted()), controls);
     }
 
+    // Keep the link destination in the heading, outside the terminal image.
+    if let Some(destination) = link_destination {
+        let label = crate::projects::sidebar_text(destination, title_area.width);
+        frame.render_widget(Paragraph::new(label).style(pdf_link_style()), title_area);
+        return;
+    }
+
     let title = if Line::from(title.as_str()).width() <= usize::from(title_area.width) {
         title
     } else {
@@ -754,6 +818,10 @@ fn draw_preview_title(
         Paragraph::new(title).style(theme::pane_title(focused)),
         title_area,
     );
+}
+
+pub(super) fn pdf_link_style() -> Style {
+    theme::text().fg(theme::ACCENT).underlined()
 }
 
 pub(super) fn below_header(area: Rect, height: u16) -> Rect {

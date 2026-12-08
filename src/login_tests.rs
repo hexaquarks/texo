@@ -69,7 +69,7 @@ fn api_key_flow_masks_secrets_and_persists_only_preferences_for_both_providers()
         );
         let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
         terminal
-            .draw(|frame| dialog.draw(frame, frame.area()))
+            .draw(|frame| dialog.draw(frame, frame.area(), Default::default()))
             .unwrap();
         let text: String = terminal
             .backend()
@@ -281,7 +281,7 @@ fn model_picker_scrolls_and_saves_the_selected_live_model() {
         .unwrap();
     let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
     terminal
-        .draw(|frame| dialog.draw(frame, frame.area()))
+        .draw(|frame| dialog.draw(frame, frame.area(), Default::default()))
         .unwrap();
     let text: String = terminal
         .backend()
@@ -295,6 +295,40 @@ fn model_picker_scrolls_and_saves_the_selected_live_model() {
         panic!("model not saved")
     };
     assert_eq!(profile.model, "gpt-live-24");
+}
+
+#[test]
+fn long_model_choices_stay_aligned_with_their_click_rows() {
+    let (_directory, mut dialog, _) = dialog(false);
+    dialog.step = Step::Model;
+    dialog.key.push_str("test-secret");
+    dialog.models = vec![
+        "first-model-with-a-label-longer-than-the-pane".into(),
+        "second-model".into(),
+    ];
+
+    use crate::hover::Hover;
+
+    let mut terminal = Terminal::new(TestBackend::new(26, 12)).unwrap();
+    let content = dialog_content(terminal.backend().buffer().area);
+    let first_row = content.y + MENU_HEADER_ROWS;
+    let second_row = first_row + 1;
+    let pointer = Position::new(content.x, second_row);
+    let previous_selection = dialog.selection;
+
+    terminal
+        .draw(|frame| dialog.draw(frame, frame.area(), Hover::at(pointer)))
+        .unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let label: String = (content.x..content.right())
+        .map(|x| buffer[(x, second_row)].symbol())
+        .collect();
+
+    assert!(label.contains("second-model"), "{label:?}");
+    assert_ne!(buffer[pointer].bg, buffer[(content.x, first_row)].bg);
+    assert_eq!(dialog.choice_at(content, pointer), Some(1));
+    assert_eq!(dialog.selection, previous_selection);
 }
 
 #[test]
@@ -332,7 +366,7 @@ fn cancelling_and_tiny_terminals_are_safe() {
     for (width, height) in [(1, 1), (20, 5)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| dialog.draw(frame, frame.area()))
+            .draw(|frame| dialog.draw(frame, frame.area(), Default::default()))
             .unwrap();
     }
     assert!(saved.borrow().is_none());

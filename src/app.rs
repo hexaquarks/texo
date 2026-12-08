@@ -64,6 +64,7 @@ struct App {
     shortcut_query: String,
     shortcut_searching: bool,
     repaint_terminal: bool,
+    hover: crate::hover::Hover,
 }
 
 pub fn run(
@@ -134,6 +135,7 @@ impl App {
             shortcut_query: String::new(),
             shortcut_searching: false,
             repaint_terminal: false,
+            hover: Default::default(),
         })
     }
 

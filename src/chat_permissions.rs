@@ -12,6 +12,8 @@ use texo::{
     theme,
 };
 
+use crate::hover::Hover;
+
 use super::{
     Assistant,
     permission_mode_picker::{PermissionModePicker, PickerAction},
@@ -83,10 +85,10 @@ impl PermissionsPanel {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
         match self {
-            Self::Mode(picker) => picker.draw(frame, area),
-            Self::Saved { grants, .. } => grants.draw(frame, area),
+            Self::Mode(picker) => picker.draw(frame, area, hover),
+            Self::Saved { grants, .. } => grants.draw(frame, area, hover),
         }
     }
 }
@@ -240,7 +242,7 @@ impl ChatPermissions {
         };
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub(super) fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
         let layout = PermissionLayout::new(area, self.grants.len());
         frame.render_widget(
             Paragraph::new("Remembered file permissions").style(theme::pane_title(true)),
@@ -256,7 +258,7 @@ impl ChatPermissions {
             }
             false
         } else {
-            self.draw_grants(frame, &layout)
+            self.draw_grants(frame, &layout, hover)
         };
 
         let (message, color) = if self.error.is_empty() {
@@ -270,10 +272,10 @@ impl ChatPermissions {
                 .wrap(Wrap { trim: true }),
             layout.status,
         );
-        self.draw_footer(frame, &layout, details_scroll);
+        self.draw_footer(frame, &layout, details_scroll, hover);
     }
 
-    fn draw_grants(&self, frame: &mut Frame, layout: &PermissionLayout) -> bool {
+    fn draw_grants(&self, frame: &mut Frame, layout: &PermissionLayout, hover: Hover) -> bool {
         let entries = self.visible_grants(layout.list).map(|index| {
             let grant = &self.grants[index];
             let operation = match grant.operation() {
@@ -295,6 +297,13 @@ impl ChatPermissions {
             ListItem::new(label).style(style)
         });
         frame.render_widget(List::new(entries), layout.list);
+        let visible = self.visible_grants(layout.list);
+        for row in 0..visible.len() as u16 {
+            hover.paint(
+                frame,
+                Rect::new(layout.list.x, layout.list.y + row, layout.list.width, 1),
+            );
+        }
 
         let mut lines = self.detail_lines(layout.details.width);
         let visible_rows = usize::from(layout.details.height);
@@ -305,7 +314,13 @@ impl ChatPermissions {
         max_offset > 0
     }
 
-    fn draw_footer(&self, frame: &mut Frame, layout: &PermissionLayout, details_scroll: bool) {
+    fn draw_footer(
+        &self,
+        frame: &mut Frame,
+        layout: &PermissionLayout,
+        details_scroll: bool,
+        hover: Hover,
+    ) {
         let mut hints = vec![("Esc", "Back")];
         let optional_hints = [
             details_scroll.then_some(("PgUp/Dn", "Scroll")),
@@ -328,6 +343,7 @@ impl ChatPermissions {
                     .style(theme::text().bg(theme::SELECTION)),
                 layout.revoke,
             );
+            hover.paint(frame, layout.revoke);
         }
     }
 }

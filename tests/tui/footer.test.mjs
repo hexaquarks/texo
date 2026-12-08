@@ -87,3 +87,40 @@ test('footer spacing, informational Prefix, and clipped controls are inactive', 
         await terminal.getByText('Prefix: Ctrl-x').expect({ not: true });
     });
 });
+
+test('hover follows actionable workspace and dialog controls without activating them', async () => {
+    await withTexo('footer-modal-hover', async ({ terminal }) => {
+        const hover = terminal.getByStyle({ background: '#363d53' });
+        const settings = terminal.getByText('Settings', { whitespace: 'exact' });
+        const prefixLabel = terminal.getByText('Prefix', { whitespace: 'exact' });
+
+        async function moveTo(locator) {
+            const { start } = await locator.location();
+            await terminal.mouse.move(start.column, start.row);
+        }
+
+        await moveTo(settings);
+        await settings.and(hover).expect();
+        await terminal.getByText('WORKSPACE').expect({ not: true });
+
+        await moveTo(prefixLabel);
+        await settings.and(hover).expect({ not: true });
+        await prefixLabel.and(hover).expect({ not: true });
+
+        await terminal.press('Ctrl+x');
+        await moveTo(settings);
+        await terminal.press('s');
+        await terminal.getByText('WORKSPACE').expect();
+        await settings.and(hover).expect({ not: true });
+
+        const vim = terminal.getByText('Vim', { whitespace: 'exact' });
+        await moveTo(vim);
+        await vim.and(hover).expect();
+        await terminal.getByText('Preference changes are not applied yet.').expect({ not: true });
+
+        await moveTo(terminal.getByText('WORKSPACE'));
+        await vim.and(hover).expect({ not: true });
+        await terminal.press('Escape');
+        await terminal.getByText('WORKSPACE').expect({ not: true });
+    }, { env: { NO_COLOR: '' } });
+});

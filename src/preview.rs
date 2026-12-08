@@ -349,7 +349,7 @@ impl Preview {
         Some(uri)
     }
 
-    fn link_at(&self, position: Position) -> Option<&str> {
+    pub fn link_at(&self, position: Position) -> Option<&str> {
         let mapping = self.displayed_page?;
         let pages = self.pages.as_ref()?;
         mapping.link_at(pages.links(self.page_index), position)

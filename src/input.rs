@@ -19,6 +19,21 @@ use crate::{
 
 impl App {
     pub(super) fn handle_event(&mut self, event: Event, area: Rect) -> bool {
+        match &event {
+            Event::Mouse(mouse) => {
+                let position = Position::new(mouse.column, mouse.row);
+                if mouse.kind == MouseEventKind::Moved {
+                    self.hover = crate::hover::Hover::at(position);
+                } else if matches!(mouse.kind, MouseEventKind::Drag(_))
+                    || self.hover.position() != Some(position)
+                {
+                    self.hover = Default::default();
+                }
+            }
+            Event::FocusLost | Event::Resize(_, _) => self.hover = Default::default(),
+            _ => {}
+        }
+
         let keyboard_event = matches!(event, Event::Key(_));
         let previous_focus = self.focus;
         let had_overlay = self.overlay_open() || self.session.assistant.login_open();
@@ -85,6 +100,12 @@ impl App {
             && !matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Release)
         {
             self.session.assistant.end_transcript_drag();
+        }
+
+        // A motion report without a pressed button also ends an abandoned drag.
+        // It must not cancel an armed keyboard prefix or reach control handlers.
+        if matches!(&event, Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved) {
+            return false;
         }
 
         if let Event::Key(key) = &event {

@@ -458,9 +458,9 @@ impl SettingsDialog {
         }
     }
 
-    pub fn draw(&self, frame: &mut Frame) {
+    pub fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         if self.folder_open {
-            self.draw_folder(frame);
+            self.draw_folder(frame, hover);
             return;
         }
 
@@ -513,7 +513,7 @@ impl SettingsDialog {
 
         for control in CONTROLS {
             if control == SettingsControl::Mode {
-                self.draw_mode(frame);
+                self.draw_mode(frame, hover);
                 continue;
             }
             let label = match control {
@@ -536,12 +536,14 @@ impl SettingsDialog {
             } else {
                 theme::dialog().bg(theme::SELECTION)
             };
+            let area = self.control_area(screen, control);
             frame.render_widget(
                 Paragraph::new(label)
                     .alignment(Alignment::Center)
                     .style(style),
-                self.control_area(screen, control),
+                area,
             );
+            hover.paint(frame, area);
         }
 
         let notice = if self.has_staged_preferences() {
@@ -570,7 +572,7 @@ impl SettingsDialog {
         );
     }
 
-    fn draw_mode(&self, frame: &mut Frame) {
+    fn draw_mode(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         let area = self.control_area(frame.area(), SettingsControl::Mode);
         for (offset, width, label, mode) in [
             (0, STANDARD_CHOICE_WIDTH, "Standard", EditingMode::Standard),
@@ -592,16 +594,18 @@ impl SettingsDialog {
                     .style(style),
                 choice,
             );
+            hover.paint(frame, choice);
         }
     }
 
-    fn draw_folder(&self, frame: &mut Frame) {
+    fn draw_folder(&self, frame: &mut Frame, hover: crate::hover::Hover) {
         let layout = self.folder_layout(frame.area());
         self.completion.draw_form(
             frame,
             &layout,
             "Switch resume folder",
             self.folder_focus == FolderControl::Destination,
+            hover,
         );
         frame.render_widget(
             Paragraph::new("Choose another resume folder.").style(theme::muted()),
@@ -654,5 +658,7 @@ impl SettingsDialog {
                 .as_ref()
                 .is_some_and(|confirmation| !confirmation.losses.is_empty()),
         );
+        hover.paint(frame, layout.row(3, 3));
+        hover.paint_each(frame, layout.buttons);
     }
 }

@@ -10,6 +10,8 @@ use ratatui::{
 use ratatui_textarea::{CursorMove, TextArea};
 use texo::{auth::Provider, theme};
 
+use crate::hover::Hover;
+
 use super::{
     Assistant, TranscriptGesture,
     chat_transcript::{pending_marker, transcript_rows},
@@ -101,7 +103,7 @@ impl Assistant {
             return false;
         }
 
-        let content = input_block().inner(self.input_area(area));
+        let content = self.input_hit_area(area);
         if !content.contains(Position::new(column, row)) {
             return false;
         }
@@ -116,6 +118,10 @@ impl Assistant {
             u16::try_from(position.1).unwrap_or(u16::MAX),
         ));
         true
+    }
+
+    fn input_hit_area(&self, area: Rect) -> Rect {
+        input_block().inner(self.input_area(area))
     }
 
     pub fn begin_transcript_selection(&mut self, position: Position, extend: bool) {
@@ -164,6 +170,10 @@ impl Assistant {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keeps workspace state and pointer feedback distinct"
+    )]
     pub fn draw(
         &mut self,
         frame: &mut Frame,
@@ -172,15 +182,18 @@ impl Assistant {
         maximized: bool,
         prefix: &str,
         reviewing: bool,
+        can_maximize: bool,
+        hover: Hover,
     ) {
         self.transcript.hide();
 
         if let Some(login) = &self.login
             && !login.is_loading_models()
         {
-            login.draw(frame, area);
+            login.draw(frame, area, hover);
             return;
         }
+        let hover = hover.when(self.login.is_none());
 
         if area.is_empty() || area.height < MIN_INPUT_HEIGHT + 2 {
             return;
@@ -216,18 +229,20 @@ impl Assistant {
             Paragraph::new("texo / chat").style(theme::pane_title(focused)),
             label,
         );
-        if !reviewing {
+        if can_maximize {
+            let maximize = Self::maximize_button(area, maximized, prefix);
             frame.render_widget(
                 Paragraph::new(hint)
                     .alignment(Alignment::Right)
                     .style(theme::muted()),
-                Self::maximize_button(area, maximized, prefix),
+                maximize,
             );
+            hover.paint(frame, maximize);
         }
         if !self.permission_pending()
             && let Some(panel) = &self.permissions_panel
         {
-            panel.draw(frame, Self::permissions_panel_area(area));
+            panel.draw(frame, Self::permissions_panel_area(area), hover);
             return;
         }
 
@@ -240,9 +255,11 @@ impl Assistant {
             .unwrap_or(u16::MAX)
             .min(history.height);
         self.draw_transcript(frame, history, reviewing, covered_rows);
+        self.transcript
+            .paint_hovered_link(frame, &self.messages, hover);
 
         if let Some(permission) = &self.permission {
-            permission.draw(frame, composer, focused);
+            permission.draw(frame, composer, focused, hover);
             return;
         }
 
@@ -299,6 +316,7 @@ impl Assistant {
             Paragraph::new("› ").style(Style::default().fg(theme::TEAL).bg(theme::BUTTON)),
             prompt,
         );
+        hover.paint(frame, self.input_hit_area(area));
     }
 
     fn draw_composer_footer(&self, frame: &mut Frame, area: Rect, focused: bool, prefix: &str) {

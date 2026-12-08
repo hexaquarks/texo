@@ -1,11 +1,15 @@
+use std::ops::Range;
+
 use ratatui::{
     Frame,
-    layout::{Margin, Rect},
+    layout::{Margin, Position, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, Paragraph, Wrap},
 };
 use texo::{auth::Provider, theme};
+
+use crate::{hover::Hover, projects::sidebar_text};
 
 use super::{LoginDialog, Step};
 
@@ -13,7 +17,7 @@ pub(super) const MENU_HEADER_ROWS: u16 = 2;
 const MASKED_KEY_CHARACTERS: usize = 32;
 
 impl LoginDialog {
-    pub fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
         frame.render_widget(Block::default().style(theme::dialog()), area);
         let content = dialog_content(area);
         let title = match self.step {
@@ -23,22 +27,12 @@ impl LoginDialog {
             Step::Model | Step::LoadingModels => "Choose a model",
             Step::Waiting => "Complete sign-in",
         };
+        let title = sidebar_text(title, content.width);
         let mut lines = vec![Line::styled(title, theme::dialog_title()), Line::default()];
         if matches!(self.step, Step::Provider | Step::Method) {
-            for (index, choice) in self.choices().iter().enumerate() {
-                let selected = index == self.selection;
-                lines.push(Line::styled(
-                    format!(
-                        "{} {}",
-                        if selected { "›" } else { " " },
-                        choice.label(self.provider)
-                    ),
-                    if selected {
-                        theme::dialog_title()
-                    } else {
-                        theme::dialog()
-                    },
-                ));
+            for index in self.visible_choices(content) {
+                let label = self.choices()[index].label(self.provider);
+                lines.push(self.choice_line(index, label, content.width));
             }
             if self.step == Step::Method && self.provider == Provider::Anthropic {
                 lines.push(Line::default());
@@ -48,18 +42,8 @@ impl LoginDialog {
                 ));
             }
         } else if self.step == Step::Model {
-            let visible = model_visible_rows(content);
-            let offset = self.selection.saturating_sub(visible.saturating_sub(1));
-            for (index, model) in self.models.iter().enumerate().skip(offset).take(visible) {
-                let selected = index == self.selection;
-                lines.push(Line::styled(
-                    format!("{} {}", if selected { "›" } else { " " }, model),
-                    if selected {
-                        theme::dialog_title()
-                    } else {
-                        theme::dialog()
-                    },
-                ));
+            for index in self.visible_choices(content) {
+                lines.push(self.choice_line(index, &self.models[index], content.width));
             }
             if self.models.is_empty() {
                 lines.push(theme::shortcuts(&[("Enter", "retry"), ("Esc", "cancel")]));
@@ -112,6 +96,50 @@ impl LoginDialog {
             )));
         }
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), content);
+        hover.row(frame, self.choice_area(content));
+    }
+
+    fn choice_line(&self, index: usize, label: &str, width: u16) -> Line<'static> {
+        let selected = index == self.selection;
+        let marker = if selected { "›" } else { " " };
+        let style = if selected {
+            theme::dialog_title()
+        } else {
+            theme::dialog()
+        };
+
+        // Clicks select by row, so a long menu label must fit on one line.
+        Line::styled(sidebar_text(&format!("{marker} {label}"), width), style)
+    }
+
+    fn visible_choices(&self, content: Rect) -> Range<usize> {
+        let available = usize::from(content.height.saturating_sub(MENU_HEADER_ROWS));
+        if self.step == Step::Model {
+            let visible = model_visible_rows(content).min(available);
+            let first = self.selection.saturating_sub(visible.saturating_sub(1));
+            first..(first + visible).min(self.models.len())
+        } else {
+            0..self.choices().len().min(available)
+        }
+    }
+
+    fn choice_area(&self, content: Rect) -> Rect {
+        Rect::new(
+            content.x,
+            content.y.saturating_add(MENU_HEADER_ROWS),
+            content.width,
+            self.visible_choices(content).len() as u16,
+        )
+    }
+
+    pub(super) fn choice_at(&self, content: Rect, position: Position) -> Option<usize> {
+        let area = self.choice_area(content);
+        if !area.contains(position) {
+            return None;
+        }
+
+        self.visible_choices(content)
+            .nth(usize::from(position.y - area.y))
     }
 }
 
