@@ -5,7 +5,6 @@ use ratatui::{
     crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
-    text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Padding,
         Paragraph,
@@ -291,27 +290,42 @@ impl LabelDialog {
                 .zip(Self::color_areas(colors))
                 .enumerate()
             {
-                let mut style = Style::default().fg(color.color(theme));
-                if index == self.color_index {
-                    style = style.bg(theme.selection).add_modifier(Modifier::BOLD);
-                }
-                frame.render_widget(Paragraph::new(color.name()).style(style), area);
+                let selected = index == self.color_index;
+                let surface = if selected {
+                    theme.selection
+                } else {
+                    theme.elevated
+                };
+                let line = color.line(color.name(), 0, surface, theme);
+                let style = if selected {
+                    theme
+                        .on(theme.foreground, surface)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    theme.dialog()
+                };
+                frame.render_widget(Paragraph::new(line).style(style), area);
                 hover.paint(frame, area, theme);
             }
         } else {
-            let mut items = vec![ListItem::new("No label")];
-            items.extend(self.choices.iter().map(|label| {
-                ListItem::new(Line::from(Span::styled(
-                    label.name.as_str(),
-                    Style::default().fg(label.color.color(theme)),
-                )))
+            let surface = |index| {
+                if self.selection.selected() == Some(index) {
+                    theme.selection
+                } else {
+                    theme.elevated
+                }
+            };
+            let mut items = vec![ListItem::new("No label").style(Style::new().bg(surface(0)))];
+            items.extend(self.choices.iter().enumerate().map(|(index, label)| {
+                let background = surface(index + 1);
+                ListItem::new(label.color.line(label.name.as_str(), 0, background, theme))
+                    .style(Style::new().bg(background))
             }));
-            items.push(ListItem::new("Custom…"));
+            items.push(ListItem::new("Custom…").style(Style::new().bg(surface(items.len()))));
             frame.render_stateful_widget(
                 List::new(items)
                     .highlight_symbol("› ")
-                    .highlight_spacing(HighlightSpacing::Always)
-                    .highlight_style(Style::default().bg(theme.selection)),
+                    .highlight_spacing(HighlightSpacing::Always),
                 form,
                 &mut self.selection,
             );

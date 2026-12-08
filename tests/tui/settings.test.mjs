@@ -23,6 +23,7 @@ test('theme selection previews, cancels, and persists only with Apply changes', 
         assert.match(await readFile(config, 'utf8'), /theme = "nord"/);
 
         await restart();
+        await terminal.getByText('No resumes yet').expect();
         await prefix(terminal, 's');
         await terminal.getByText('Nord').expect();
     }, { env: { NO_COLOR: '' } });

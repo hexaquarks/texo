@@ -255,6 +255,11 @@ impl Projects {
             .enumerate()
             .map(|(index, project)| {
                 let selected = self.state.selected() == Some(index);
+                let surface = if selected {
+                    theme.selection
+                } else {
+                    theme.background
+                };
                 let name_style = if selected {
                     Style::default().add_modifier(Modifier::BOLD)
                 } else {
@@ -265,21 +270,18 @@ impl Projects {
                     Span::styled(sidebar_text(&project.manifest.name, text_width), name_style),
                 ])];
                 if let Some(label) = &project.manifest.label {
-                    lines.push(Line::from(vec![
-                        Span::raw("   "),
-                        Span::styled(
-                            sidebar_text(&label.name, text_width),
-                            Style::default().fg(label.color.color(theme)),
-                        ),
-                    ]));
+                    lines.push(label.color.line(
+                        sidebar_text(&label.name, text_width),
+                        usize::from(PROJECT_MARKER_WIDTH),
+                        surface,
+                        theme,
+                    ));
                 }
-                ListItem::new(lines)
+                ListItem::new(lines).style(Style::new().bg(surface))
             })
             .collect();
         frame.render_stateful_widget(
-            List::new(items)
-                .style(theme.text())
-                .highlight_style(Style::default().bg(theme.selection)),
+            List::new(items).style(theme.text()),
             list_area(resumes),
             &mut self.state,
         );
@@ -398,6 +400,41 @@ mod tests {
         let next_frame = BuildState::Building.marker(1, &texo::theme::TEXO);
         assert_ne!(first_frame.content, next_frame.content);
         assert_eq!(first_frame.style.fg, Some(theme::TEXO.secondary));
+        Ok(())
+    }
+
+    #[test]
+    fn selected_light_theme_label_keeps_its_hue_and_readable_text() -> Result<()> {
+        use crate::resume_label::{LabelColor, ResumeLabel};
+        use texo::theme::ThemeName;
+
+        let workspace = tempfile::tempdir()?;
+        let mut project = resume_project::create(workspace.path(), "Example")?;
+        project.set_label(Some(ResumeLabel::new("Backend", LabelColor::Teal)?))?;
+        let mut projects = Projects::new(workspace.path().to_path_buf(), &project.document())?;
+        let mut terminal = Terminal::new(TestBackend::new(24, 18))?;
+        let area = terminal.backend().buffer().area;
+        let theme = ThemeName::CatppuccinLatte.palette();
+
+        terminal.draw(|frame| {
+            projects.draw(
+                frame,
+                area,
+                Rect::default(),
+                true,
+                Default::default(),
+                |_| BuildState::Empty,
+                theme,
+            )
+        })?;
+
+        let buffer = terminal.backend().buffer();
+        let label_row = list_area(area).y + ITEM_HEIGHT;
+        let text = &buffer[(CONTENT_INSET + 3, label_row)];
+        assert_eq!(text.symbol(), "B");
+        assert_eq!(text.fg, theme.foreground);
+        assert_eq!(text.bg, theme.selection);
+        assert_eq!(buffer[(CONTENT_INSET + 1, label_row)].bg, theme.label_teal);
         Ok(())
     }
 

@@ -34,7 +34,7 @@ impl Hover {
         let buffer = frame.buffer_mut();
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
-            // Keep the selected hue on filled actions and underline when the hover
+            // Keep the selected hue on filled actions and use italics when the hover
             // surface matches the current fill.
             let background = if cell.bg == theme.primary {
                 theme.hover_primary

@@ -1442,15 +1442,18 @@ mod tests {
     #[test]
     fn syntax_colors_follow_tex_commands_and_comments_after_edits() -> Result<()> {
         let mut highlighting = Highlighting::new()?;
-        highlighting.update(
-            &[r"\section{Experience} % Notes".to_owned()],
-            &texo::theme::TEXO,
-        );
+        let source = [r"\section{Experience} % Notes".to_owned()];
+        highlighting.update(&source, &theme::TEXO);
         assert_eq!(highlighting.colors[0][1], theme::TEXO.syntax_command);
         assert_eq!(highlighting.colors[0][9], theme::TEXO.syntax_argument);
         assert_eq!(*highlighting.colors[0].last().unwrap(), theme::TEXO.subdued);
 
-        highlighting.update(&["Plain résumé".to_owned()], &texo::theme::TEXO);
+        let dracula = theme::ThemeName::Dracula.palette();
+        highlighting.update(&source, dracula);
+        assert_eq!(highlighting.colors[0][1], dracula.syntax_command);
+        assert_eq!(highlighting.colors[0][9], dracula.syntax_argument);
+
+        highlighting.update(&["Plain resume".to_owned()], &theme::TEXO);
         assert_eq!(highlighting.colors[0], vec![theme::TEXO.foreground; 12]);
         Ok(())
     }
