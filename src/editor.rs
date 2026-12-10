@@ -1143,9 +1143,18 @@ impl Highlighting {
         }
 
         self.palette = palette;
-        self.syntax_theme.settings.foreground = Some(syntax_color(theme.foreground));
-        for (scope, color) in self.syntax_theme.scopes.iter_mut().zip(palette) {
-            scope.style.foreground = Some(syntax_color(color));
+        // Syntect emits RGB. Use the original Texo colors to identify syntax roles
+        // so their display colors can also come from the host's ANSI palette.
+        let role_colors = [
+            theme::TEXO.syntax_command,
+            theme::TEXO.syntax_argument,
+            theme::TEXO.subdued,
+            theme::TEXO.foreground,
+        ]
+        .map(syntax_color);
+        self.syntax_theme.settings.foreground = role_colors.last().copied();
+        for (scope, role_color) in self.syntax_theme.scopes.iter_mut().zip(role_colors) {
+            scope.style.foreground = Some(role_color);
         }
 
         static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
@@ -1164,9 +1173,11 @@ impl Highlighting {
                     Ok(tokens) => tokens
                         .into_iter()
                         .flat_map(|(style, text)| {
-                            let color = style.foreground;
-                            text.chars()
-                                .map(move |_| Color::Rgb(color.r, color.g, color.b))
+                            let color = role_colors
+                                .iter()
+                                .position(|&role| role == style.foreground)
+                                .map_or(theme.foreground, |index| palette[index]);
+                            text.chars().map(move |_| color)
                         })
                         .take(line.chars().count())
                         .collect(),
@@ -1452,6 +1463,12 @@ mod tests {
         highlighting.update(&source, dracula);
         assert_eq!(highlighting.colors[0][1], dracula.syntax_command);
         assert_eq!(highlighting.colors[0][9], dracula.syntax_argument);
+
+        let terminal = theme::ThemeName::Terminal.palette();
+        highlighting.update(&source, terminal);
+        assert_eq!(highlighting.colors[0][1], Color::Blue);
+        assert_eq!(highlighting.colors[0][9], Color::Magenta);
+        assert_eq!(*highlighting.colors[0].last().unwrap(), Color::Reset);
 
         highlighting.update(&["Plain resume".to_owned()], &theme::TEXO);
         assert_eq!(highlighting.colors[0], vec![theme::TEXO.foreground; 12]);

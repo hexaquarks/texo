@@ -18,14 +18,34 @@ test('theme selection previews, cancels, and persists only with Apply changes', 
         await prefix(terminal, 's');
         await terminal.getByText('Texo ▾', { whitespace: 'exact' }).expect();
         await terminal.press('Tab', 'Tab', 'Enter', 'End', 'Enter');
-        await terminal.getByText('Nord').expect();
+        await terminal.getByText('Vesper ▾', { whitespace: 'exact' }).expect();
         await terminal.getByText('Apply changes').click();
-        assert.match(await readFile(config, 'utf8'), /theme = "nord"/);
+        await terminal.getByText('APPEARANCE').expect({ not: true });
+        assert.match(await readFile(config, 'utf8'), /theme = "vesper"/);
 
         await restart();
         await terminal.getByText('No resumes yet').expect();
         await prefix(terminal, 's');
-        await terminal.getByText('Nord').expect();
+        await terminal.getByText('Vesper ▾', { whitespace: 'exact' }).expect();
+    }, { env: { NO_COLOR: '' } });
+});
+
+test('the compact theme picker scrolls to later themes and selects them by mouse', async () => {
+    await withTexo('settings-theme-scroll', async ({ terminal }) => {
+        await terminal.resize(72, 21);
+        await prefix(terminal, 's');
+        await terminal.getByText('Texo ▾', { whitespace: 'exact' }).click();
+
+        const visibleTheme = terminal.getByText('Tokyo Night Day');
+        await visibleTheme.expect();
+        const { start } = await visibleTheme.location();
+        // Send the wheel events at the menu's coordinates through SGR mouse reporting.
+        const wheelDown = `\x1b[<65;${start.column + 1};${start.row + 1}M`;
+        await terminal.write(wheelDown.repeat(19));
+        await terminal.getByText('Rosé Pine Dawn').click();
+
+        await terminal.getByText('Rosé Pine Dawn ▾', { whitespace: 'exact' }).expect();
+        await terminal.getByText('Theme preview').expect();
     }, { env: { NO_COLOR: '' } });
 });
 

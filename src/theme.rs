@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 pub const PANEL_PADDING: u16 = 2;
 
+mod palettes;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeName {
@@ -14,17 +16,46 @@ pub enum ThemeName {
     Texo,
     CatppuccinMocha,
     CatppuccinLatte,
+    Terminal,
+    TokyoNight,
+    TokyoNightDay,
     Dracula,
     Nord,
+    GruvboxDark,
+    GruvboxLight,
+    OneDark,
+    OneLight,
+    SolarizedDark,
+    SolarizedLight,
+    KanagawaWave,
+    KanagawaLotus,
+    RosePine,
+    RosePineDawn,
+    Vesper,
 }
 
 impl ThemeName {
-    pub const ALL: [Self; 5] = [
+    // Keep Texo first, followed by the order in the Herdr 0.9.5 appearance picker.
+    pub const ALL: [Self; 19] = [
         Self::Texo,
         Self::CatppuccinMocha,
         Self::CatppuccinLatte,
+        Self::Terminal,
+        Self::TokyoNight,
+        Self::TokyoNightDay,
         Self::Dracula,
         Self::Nord,
+        Self::GruvboxDark,
+        Self::GruvboxLight,
+        Self::OneDark,
+        Self::OneLight,
+        Self::SolarizedDark,
+        Self::SolarizedLight,
+        Self::KanagawaWave,
+        Self::KanagawaLotus,
+        Self::RosePine,
+        Self::RosePineDawn,
+        Self::Vesper,
     ];
 
     pub fn label(self) -> &'static str {
@@ -32,8 +63,22 @@ impl ThemeName {
             Self::Texo => "Texo",
             Self::CatppuccinMocha => "Catppuccin Mocha",
             Self::CatppuccinLatte => "Catppuccin Latte",
+            Self::Terminal => "Terminal",
+            Self::TokyoNight => "Tokyo Night",
+            Self::TokyoNightDay => "Tokyo Night Day",
             Self::Dracula => "Dracula",
             Self::Nord => "Nord",
+            Self::GruvboxDark => "Gruvbox Dark",
+            Self::GruvboxLight => "Gruvbox Light",
+            Self::OneDark => "One Dark",
+            Self::OneLight => "One Light",
+            Self::SolarizedDark => "Solarized Dark",
+            Self::SolarizedLight => "Solarized Light",
+            Self::KanagawaWave => "Kanagawa Wave",
+            Self::KanagawaLotus => "Kanagawa Lotus",
+            Self::RosePine => "Rosé Pine",
+            Self::RosePineDawn => "Rosé Pine Dawn",
+            Self::Vesper => "Vesper",
         }
     }
 
@@ -42,8 +87,22 @@ impl ThemeName {
             Self::Texo => &TEXO,
             Self::CatppuccinMocha => &MOCHA,
             Self::CatppuccinLatte => &LATTE,
+            Self::Terminal => &palettes::TERMINAL,
+            Self::TokyoNight => &palettes::TOKYO_NIGHT,
+            Self::TokyoNightDay => &palettes::TOKYO_NIGHT_DAY,
             Self::Dracula => &DRACULA,
             Self::Nord => &NORD,
+            Self::GruvboxDark => &palettes::GRUVBOX_DARK,
+            Self::GruvboxLight => &palettes::GRUVBOX_LIGHT,
+            Self::OneDark => &palettes::ONE_DARK,
+            Self::OneLight => &palettes::ONE_LIGHT,
+            Self::SolarizedDark => &palettes::SOLARIZED_DARK,
+            Self::SolarizedLight => &palettes::SOLARIZED_LIGHT,
+            Self::KanagawaWave => &palettes::KANAGAWA_WAVE,
+            Self::KanagawaLotus => &palettes::KANAGAWA_LOTUS,
+            Self::RosePine => &palettes::ROSE_PINE,
+            Self::RosePineDawn => &palettes::ROSE_PINE_DAWN,
+            Self::Vesper => &palettes::VESPER,
         }
     }
 }
@@ -292,6 +351,11 @@ impl Theme {
 
     /// Preserve palette hues when readable, and use the palette's neutrals for low-contrast labels.
     pub fn ink(&self, color: Color, surface: Color) -> Color {
+        // The host decides what ANSI and default colors look like.
+        if !matches!((color, surface), (Color::Rgb(..), Color::Rgb(..))) {
+            return color;
+        }
+
         if contrast(color, surface) >= MIN_TEXT_CONTRAST {
             return color;
         }
@@ -304,6 +368,10 @@ impl Theme {
     }
 
     pub fn filled(&self, color: Color) -> Style {
+        if self.background == Color::Reset {
+            return self.text().reversed().bold();
+        }
+
         if contrast(self.background, color) >= MIN_TEXT_CONTRAST {
             return Style::new().fg(self.background).bg(color);
         }
@@ -350,6 +418,58 @@ mod tests {
         layout::Rect,
         widgets::{Paragraph, Widget},
     };
+
+    #[test]
+    fn picker_keeps_texo_first_and_follows_herdr_order() {
+        assert_eq!(
+            ThemeName::ALL.map(ThemeName::label).as_slice(),
+            [
+                "Texo",
+                "Catppuccin Mocha",
+                "Catppuccin Latte",
+                "Terminal",
+                "Tokyo Night",
+                "Tokyo Night Day",
+                "Dracula",
+                "Nord",
+                "Gruvbox Dark",
+                "Gruvbox Light",
+                "One Dark",
+                "One Light",
+                "Solarized Dark",
+                "Solarized Light",
+                "Kanagawa Wave",
+                "Kanagawa Lotus",
+                "Rosé Pine",
+                "Rosé Pine Dawn",
+                "Vesper",
+            ],
+        );
+    }
+
+    #[test]
+    fn palette_text_is_readable_across_picker_surfaces() {
+        for name in ThemeName::ALL {
+            if name == ThemeName::Terminal {
+                continue;
+            }
+
+            let theme = name.palette();
+            for surface in [
+                theme.background,
+                theme.elevated,
+                theme.selection,
+                theme.hover,
+            ] {
+                let ratio = contrast(theme.foreground, surface);
+                assert!(
+                    ratio >= MIN_TEXT_CONTRAST,
+                    "{}: {ratio:.2}:1 on {surface:?}",
+                    name.label()
+                );
+            }
+        }
+    }
 
     #[test]
     fn shortcut_keys_are_shaded_and_descriptions_keep_the_panel_background() {

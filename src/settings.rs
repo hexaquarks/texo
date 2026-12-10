@@ -101,6 +101,7 @@ pub struct SettingsDialog {
     pub theme: ThemeName,
     pub original_theme: ThemeName,
     theme_highlight: Option<usize>,
+    theme_scroll: usize,
     pub folder_open: bool,
     pub confirmation: Option<FolderConfirmation>,
     pub reload_folder: bool,
@@ -124,6 +125,7 @@ impl SettingsDialog {
             theme: ThemeName::default(),
             original_theme: ThemeName::default(),
             theme_highlight: None,
+            theme_scroll: 0,
             folder_open: false,
             confirmation: None,
             reload_folder: false,
@@ -248,6 +250,7 @@ impl SettingsDialog {
             }
             SettingsControl::Theme => {
                 self.theme_highlight = ThemeName::ALL.iter().position(|&name| name == self.theme);
+                self.theme_scroll = 0;
             }
             SettingsControl::ChangeFolder => return Some(SettingsAction::ChangeFolder),
             SettingsControl::OpenConfig => return Some(SettingsAction::OpenConfig),
@@ -358,8 +361,14 @@ impl SettingsDialog {
             return (Rect::default(), highlight);
         }
 
+        let actions = self.row(screen, ACTIONS_ROW, 1);
+        let menu_bottom = if actions.is_empty() {
+            inner.bottom()
+        } else {
+            actions.top()
+        };
         let last_row = anchor.bottom();
-        let below = inner.bottom().saturating_sub(last_row);
+        let below = menu_bottom.saturating_sub(last_row);
         let above = anchor.y.saturating_sub(inner.y);
         let options = ThemeName::ALL.len() as u16;
         let open_down = below >= options || below >= above;
@@ -370,15 +379,19 @@ impl SettingsDialog {
             anchor.y - height
         };
         let height_in_rows = usize::from(height);
-        let first = highlight
-            .saturating_add(1)
-            .saturating_sub(height_in_rows)
+        let first_with_highlight = highlight.saturating_add(1).saturating_sub(height_in_rows);
+        let first = self
+            .theme_scroll
+            .min(highlight)
+            .max(first_with_highlight)
             .min(ThemeName::ALL.len() - height_in_rows);
 
         (Rect::new(anchor.x, y, anchor.width, height), first)
     }
 
     fn handle_theme_menu(&mut self, event: Event, screen: Rect, highlight: usize) {
+        let (area, first) = self.theme_menu(screen, highlight);
+        self.theme_scroll = first;
         let last = ThemeName::ALL.len() - 1;
         match event {
             Event::Key(key) if key.modifiers.is_empty() => match key.code {
@@ -396,12 +409,26 @@ impl SettingsDialog {
             },
             Event::Key(key) if key.code == KeyCode::BackTab => self.theme_highlight = None,
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                let (area, first) = self.theme_menu(screen, highlight);
                 if area.contains(Position::new(mouse.column, mouse.row)) {
                     self.select_theme(first + usize::from(mouse.row - area.y));
                 } else {
                     self.theme_highlight = None;
                 }
+            }
+            Event::Mouse(mouse)
+                if area.contains(Position::new(mouse.column, mouse.row))
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                    ) =>
+            {
+                let visible = usize::from(area.height);
+                self.theme_scroll = match mouse.kind {
+                    MouseEventKind::ScrollUp => first.saturating_sub(1),
+                    _ => (first + 1).min(ThemeName::ALL.len() - visible),
+                };
+                self.theme_highlight =
+                    Some(highlight.clamp(self.theme_scroll, self.theme_scroll + visible - 1));
             }
             _ => {}
         }
