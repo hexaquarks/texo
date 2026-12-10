@@ -280,8 +280,15 @@ mod tests {
     }
 
     #[test]
-    fn footer_is_identical_with_the_prefix_armed_at_every_width() -> anyhow::Result<()> {
-        for (width, height) in [(160, 45), (80, 30), (40, 12), (1, 1)] {
+    fn prefix_indicator_uses_spare_footer_space_and_escape_restores_the_row() -> anyhow::Result<()>
+    {
+        for (width, height, expected_indicator) in [
+            (160, 45, Some(" PREFIX ")),
+            (80, 30, Some("PREFIX")),
+            (40, 12, Some(" PREFIX ")),
+            (34, 12, None),
+            (1, 1, None),
+        ] {
             let (_directory, mut app) = application()?;
             let area = Rect::new(0, 0, width, height);
             let mut terminal = Terminal::new(TestBackend::new(width, height))?;
@@ -296,12 +303,26 @@ mod tests {
             key(&mut app, KeyCode::Char('x'), KeyModifiers::CONTROL, area);
             assert!(app.prefix.armed);
             terminal.draw(|frame| app.draw(frame))?;
-            assert_eq!(footer(&terminal), before);
-            if width >= 40 {
-                let text: String = before.iter().map(|cell| cell.symbol()).collect();
-                assert!(text.contains("Ctrl-x ?"));
+
+            let armed = footer(&terminal);
+            if let Some(expected) = expected_indicator {
+                let armed_text: String = armed.iter().map(|cell| cell.symbol()).collect();
+                assert!(armed_text.starts_with(expected), "{width}: {armed_text}");
+                assert_eq!(armed[0].bg, theme::ACCENT);
+
+                let before_text: String = before.iter().map(|cell| cell.symbol()).collect();
+                let help = before_text.find("Ctrl-x ?").expect("visible shortcut help");
+                assert!(armed[help..] == before[help..], "{width}: {armed_text}");
+            } else {
+                assert!(armed == before, "{width}: existing controls fill the row");
             }
+
+            key(&mut app, KeyCode::Esc, KeyModifiers::NONE, area);
+            assert!(!app.prefix.armed);
+            terminal.draw(|frame| app.draw(frame))?;
+            assert!(footer(&terminal) == before, "{width}: footer after Escape");
         }
+
         Ok(())
     }
 
