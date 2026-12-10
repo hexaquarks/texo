@@ -27,6 +27,16 @@ impl Hover {
     }
 
     pub(crate) fn paint(self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
+        self.paint_preserving_text_style(frame, area, theme, None);
+    }
+
+    pub(crate) fn paint_preserving_text_style(
+        self,
+        frame: &mut Frame,
+        area: Rect,
+        theme: &theme::Theme,
+        passive_cell: Option<Position>,
+    ) {
         if !self.contains(area) {
             return;
         }
@@ -34,8 +44,7 @@ impl Hover {
         let buffer = frame.buffer_mut();
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
-            // Keep the selected hue on filled actions and use italics when the hover
-            // surface matches the current fill.
+            // Keep the selected hue on filled actions.
             let background = if cell.bg == theme.primary {
                 theme.hover_primary
             } else if cell.bg == theme.success {
@@ -48,11 +57,15 @@ impl Hover {
                 theme.hover
             };
 
-            if background == cell.bg {
-                cell.modifier.toggle(Modifier::ITALIC);
+            let same_background = background == cell.bg;
+            cell.bg = background;
+            if passive_cell == Some(position) {
+                continue;
             }
 
-            cell.bg = background;
+            if same_background {
+                emphasize_hover(&mut cell.modifier);
+            }
             if cell.fg == theme.subdued {
                 cell.fg = theme.foreground;
             }
@@ -70,14 +83,14 @@ impl Hover {
             let cell = &mut buffer[position];
             if cell.bg == theme.keycap {
                 if cell.bg == theme.hover_keycap {
-                    cell.modifier.toggle(Modifier::ITALIC);
+                    emphasize_hover(&mut cell.modifier);
                 }
                 cell.bg = theme.hover_keycap;
                 cell.fg = theme.ink(cell.fg, cell.bg);
             } else if cell.fg == theme.subdued && cell.fg != theme.foreground {
                 cell.fg = theme.foreground;
             } else {
-                cell.modifier.toggle(Modifier::UNDERLINED);
+                emphasize_hover(&mut cell.modifier);
             }
         }
     }
@@ -116,6 +129,15 @@ impl Hover {
         if let Some(position) = self.position().filter(|&position| area.contains(position)) {
             self.paint(frame, Rect::new(area.x, position.y, area.width, 1), theme);
         }
+    }
+}
+
+fn emphasize_hover(modifier: &mut Modifier) {
+    // Keep an existing underline visible when it signals focus or marks a link.
+    if modifier.contains(Modifier::UNDERLINED) {
+        modifier.toggle(Modifier::BOLD);
+    } else {
+        modifier.insert(Modifier::UNDERLINED);
     }
 }
 
@@ -164,6 +186,12 @@ mod tests {
 
             for (index, (before, after)) in initial.iter().zip(hovered).enumerate() {
                 assert_ne!(before, after, "{} hover at column {index}", name.label());
+                assert_eq!(
+                    before.modifier.contains(Modifier::ITALIC),
+                    after.modifier.contains(Modifier::ITALIC),
+                    "{} hover changed italics at column {index}",
+                    name.label(),
+                );
             }
         }
         Ok(())

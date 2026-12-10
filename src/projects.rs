@@ -6,7 +6,7 @@ use std::{
 use anyhow::Result;
 use ratatui::{
     Frame,
-    layout::{Margin, Rect},
+    layout::{Margin, Position, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, List, ListItem, ListState, Paragraph},
@@ -20,6 +20,7 @@ const SECTION_HEADER_GAP: u16 = 1;
 const CONTENT_INSET: u16 = 1;
 const ITEM_HEIGHT: u16 = 1;
 const PROJECT_MARKER_WIDTH: u16 = 3;
+const PROJECT_MARKER_OFFSET: u16 = 1;
 const MANAGE_BUTTON_WIDTH: u16 = 10;
 
 const BUILD_SPINNER_FRAME_MS: u128 = 100;
@@ -289,7 +290,8 @@ impl Projects {
         if let Some(position) = hover.position()
             && let Some((_, row)) = self.row_at(resumes, position.y)
         {
-            hover.paint(frame, row, theme);
+            let marker = Position::new(row.x + PROJECT_MARKER_OFFSET, row.y);
+            hover.paint_preserving_text_style(frame, row, theme, Some(marker));
         }
         hover.paint(frame, Self::new_button(resumes), theme);
 
@@ -404,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_light_theme_label_keeps_its_hue_and_readable_text() -> Result<()> {
+    fn selected_light_theme_label_uses_readable_text_without_a_swatch() -> Result<()> {
         use crate::resume_label::{LabelColor, ResumeLabel};
         use texo::theme::ThemeName;
 
@@ -434,7 +436,60 @@ mod tests {
         assert_eq!(text.symbol(), "B");
         assert_eq!(text.fg, theme.foreground);
         assert_eq!(text.bg, theme.selection);
-        assert_eq!(buffer[(CONTENT_INSET + 1, label_row)].bg, theme.label_teal);
+        assert_eq!(buffer[(CONTENT_INSET + 1, label_row)].bg, theme.selection);
+        Ok(())
+    }
+
+    #[test]
+    fn hovering_a_project_keeps_its_build_marker_color_in_every_theme() -> Result<()> {
+        use crate::{
+            hover::Hover,
+            resume_label::{LabelColor, ResumeLabel},
+        };
+        use ratatui::layout::Position;
+        use texo::theme::ThemeName;
+
+        let workspace = tempfile::tempdir()?;
+        let mut project = resume_project::create(workspace.path(), "Example")?;
+        project.set_label(Some(ResumeLabel::new("Backend", LabelColor::Teal)?))?;
+        let mut projects = Projects::new(workspace.path().to_path_buf(), &project.document())?;
+        let mut terminal = Terminal::new(TestBackend::new(24, 18))?;
+        let area = terminal.backend().buffer().area;
+        let row = list_area(area).y;
+        let marker = Position::new(CONTENT_INSET + 1, row);
+        let name = Position::new(CONTENT_INSET + PROJECT_MARKER_WIDTH, row);
+        let hover = Hover::at(Position::new(name.x, row + ITEM_HEIGHT));
+
+        for theme_name in ThemeName::ALL {
+            let theme = theme_name.palette();
+            for state in [
+                BuildState::Empty,
+                BuildState::Building,
+                BuildState::Ready,
+                BuildState::Failed,
+            ] {
+                terminal.draw(|frame| {
+                    projects.draw(
+                        frame,
+                        area,
+                        Rect::default(),
+                        true,
+                        Hover::default(),
+                        |_| state,
+                        theme,
+                    );
+                })?;
+                let marker_color = terminal.backend().buffer()[marker].fg;
+                let name_before = terminal.backend().buffer()[name].clone();
+
+                terminal.draw(|frame| {
+                    projects.draw(frame, area, Rect::default(), true, hover, |_| state, theme);
+                })?;
+                let buffer = terminal.backend().buffer();
+                assert_eq!(buffer[marker].fg, marker_color, "{theme_name:?} {state:?}");
+                assert_ne!(buffer[name], name_before, "{theme_name:?} hover feedback");
+            }
+        }
         Ok(())
     }
 

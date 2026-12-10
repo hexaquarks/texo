@@ -56,19 +56,11 @@ impl LabelColor {
     ) -> Line<'a> {
         let hue = self.color(theme);
         let ink = theme.ink(hue, surface);
-        let mut spans = Vec::new();
 
-        if ink == hue {
-            spans.push(Span::raw(" ".repeat(indent)));
-        } else {
-            // Preserve the label hue in a swatch when it cannot carry readable text.
-            spans.push(Span::raw(" ".repeat(indent.saturating_sub(2))));
-            spans.push(Span::styled(" ", Style::new().bg(hue)));
-            spans.push(Span::raw(" "));
-        }
-
-        spans.push(Span::styled(label, Style::new().fg(ink)));
-        Line::from(spans)
+        Line::from(vec![
+            Span::raw(" ".repeat(indent)),
+            Span::styled(label, Style::new().fg(ink)),
+        ])
     }
 }
 
