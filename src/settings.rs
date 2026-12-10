@@ -650,12 +650,7 @@ impl SettingsDialog {
                 SettingsControl::Apply => "Apply changes",
             };
             let style = if self.focus == control {
-                let style = theme.filled(theme.primary);
-                if style.bg == Some(theme.selection) {
-                    style.underlined()
-                } else {
-                    style
-                }
+                focused_control(theme)
             } else {
                 theme.dialog().bg(theme.selection)
             };
@@ -723,9 +718,7 @@ impl SettingsDialog {
             let row = Rect::new(area.x, area.y + offset as u16, area.width, 1);
             let marker = if name == self.theme { "›" } else { " " };
             let style = if first + offset == highlight {
-                theme
-                    .filled(theme.primary)
-                    .add_modifier(Modifier::UNDERLINED)
+                focused_control(theme)
             } else {
                 theme.dialog().bg(theme.selection)
             };
@@ -746,14 +739,14 @@ impl SettingsDialog {
         ] {
             let choice = Rect::new(area.x.saturating_add(offset), area.y, width, area.height)
                 .intersection(area);
-            let mut style = if self.editor_preferences.mode == mode {
+            let selected = self.editor_preferences.mode == mode;
+            let style = if selected && self.focus == SettingsControl::Mode {
+                focused_control(theme)
+            } else if selected {
                 theme.filled(theme.primary)
             } else {
                 theme.dialog().bg(theme.selection)
             };
-            if self.focus == SettingsControl::Mode && self.editor_preferences.mode == mode {
-                style = style.add_modifier(Modifier::UNDERLINED);
-            }
             frame.render_widget(
                 Paragraph::new(label)
                     .alignment(Alignment::Center)
@@ -829,5 +822,87 @@ impl SettingsDialog {
         );
         hover.paint(frame, layout.row(3, 3), theme);
         hover.paint_each(frame, layout.buttons, theme);
+    }
+}
+
+fn focused_control(theme: &Theme) -> Style {
+    let fill = theme.filled(theme.primary);
+    if fill.add_modifier.contains(Modifier::REVERSED) {
+        fill.bg(theme.selection)
+    } else if fill.bg == Some(theme.selection) {
+        // When the accent cannot carry readable text, invert the neutral fill.
+        fill.reversed()
+    } else {
+        fill.bold()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hover::Hover;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn keyboard_focus_and_the_theme_highlight_are_visible_without_underlining() -> anyhow::Result<()>
+    {
+        let mut terminal = Terminal::new(TestBackend::new(80, 28))?;
+        let screen = terminal.backend().buffer().area;
+
+        for name in ThemeName::ALL {
+            let theme = name.palette();
+            let mut dialog = SettingsDialog::new(
+                Path::new("/resumes"),
+                Path::new("config.toml"),
+                "Ctrl-x".into(),
+            );
+            dialog.theme = name;
+
+            for control in [SettingsControl::Mode, SettingsControl::Theme] {
+                dialog.focus = SettingsControl::Wrap;
+                terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+                let area = dialog.control_area(screen, control);
+                let sample = Position::new(area.x + 4, area.y);
+                let resting = terminal.backend().buffer()[sample].clone();
+
+                dialog.focus = control;
+                terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+                let buffer = terminal.backend().buffer();
+                assert_ne!(buffer[sample], resting, "{name:?} focus");
+                assert!(
+                    buffer
+                        .content()
+                        .iter()
+                        .all(|cell| !cell.modifier.contains(Modifier::UNDERLINED)),
+                    "{name:?} settings focus"
+                );
+            }
+
+            dialog.activate(SettingsControl::Theme);
+            terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+            let buffer = terminal.backend().buffer();
+            let highlight = dialog.theme_highlight.expect("theme picker is open");
+            let (menu, first) = dialog.theme_menu(screen, highlight);
+            let highlight_row = menu.y + (highlight - first) as u16;
+            let other_row = if highlight_row == menu.y {
+                menu.y + 1
+            } else {
+                menu.y
+            };
+            assert_ne!(
+                buffer[(menu.x, highlight_row)].style(),
+                buffer[(menu.x, other_row)].style(),
+                "{name:?} theme picker highlight"
+            );
+            assert!(
+                buffer
+                    .content()
+                    .iter()
+                    .all(|cell| !cell.modifier.contains(Modifier::UNDERLINED)),
+                "{name:?} theme picker highlight"
+            );
+        }
+
+        Ok(())
     }
 }

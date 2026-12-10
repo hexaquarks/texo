@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::{Position, Rect},
-    style::Modifier,
+    style::Color,
 };
 use texo::theme;
 
@@ -44,8 +44,8 @@ impl Hover {
         let buffer = frame.buffer_mut();
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
-            // Keep the selected hue on filled actions.
-            let background = if cell.bg == theme.primary {
+            // Prefer the matching hover color for filled actions.
+            let preferred_background = if cell.bg == theme.primary {
                 theme.hover_primary
             } else if cell.bg == theme.success {
                 theme.hover_success
@@ -57,15 +57,11 @@ impl Hover {
                 theme.hover
             };
 
-            let same_background = background == cell.bg;
-            cell.bg = background;
+            cell.bg = hover_background(cell.bg, preferred_background, theme);
             if passive_cell == Some(position) {
                 continue;
             }
 
-            if same_background {
-                emphasize_hover(&mut cell.modifier);
-            }
             if cell.fg == theme.subdued {
                 cell.fg = theme.foreground;
             }
@@ -82,15 +78,13 @@ impl Hover {
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
             if cell.bg == theme.keycap {
-                if cell.bg == theme.hover_keycap {
-                    emphasize_hover(&mut cell.modifier);
-                }
-                cell.bg = theme.hover_keycap;
+                cell.bg = hover_background(cell.bg, theme.hover_keycap, theme);
                 cell.fg = theme.ink(cell.fg, cell.bg);
             } else if cell.fg == theme.subdued && cell.fg != theme.foreground {
                 cell.fg = theme.foreground;
             } else {
-                emphasize_hover(&mut cell.modifier);
+                cell.bg = hover_background(cell.bg, theme.hover, theme);
+                cell.fg = theme.ink(cell.fg, cell.bg);
             }
         }
     }
@@ -132,50 +126,52 @@ impl Hover {
     }
 }
 
-fn emphasize_hover(modifier: &mut Modifier) {
-    // Keep an existing underline visible when it signals focus or marks a link.
-    if modifier.contains(Modifier::UNDERLINED) {
-        modifier.toggle(Modifier::BOLD);
-    } else {
-        modifier.insert(Modifier::UNDERLINED);
-    }
+fn hover_background(current: Color, preferred: Color, theme: &theme::Theme) -> Color {
+    // Some palettes share a color across selection and hover. Use a distinct
+    // surface from the same palette so hover stays visible without changing text.
+    [
+        preferred,
+        theme.hover,
+        theme.elevated,
+        theme.selection,
+        theme.background,
+    ]
+    .into_iter()
+    .find(|&color| color != current)
+    .unwrap_or(current)
 }
 
 #[cfg(test)]
 mod tests {
-    use ratatui::{Terminal, backend::TestBackend, widgets::Paragraph};
+    use ratatui::{Terminal, backend::TestBackend, style::Style, widgets::Paragraph};
 
     use super::*;
     use texo::theme::ThemeName;
 
+    type HoverPainter = fn(Hover, &mut Frame, Rect, &theme::Theme);
+
     #[test]
-    fn both_hover_painters_visibly_change_the_interactive_cells_in_every_theme()
-    -> anyhow::Result<()> {
-        let mut terminal = Terminal::new(TestBackend::new(3, 1))?;
+    fn both_hover_painters_change_colors_without_changing_text_style() -> anyhow::Result<()> {
         for name in ThemeName::ALL {
             let theme = name.palette();
-            let choice = Rect::new(0, 0, 1, 1);
-            let shortcut = Rect::new(1, 0, 1, 1);
-            let focused = Rect::new(2, 0, 1, 1);
+            let cases: [(Style, HoverPainter); 8] = [
+                (theme.text(), Hover::paint),
+                (theme.dialog().bg(theme.selection), Hover::paint),
+                (theme.filled(theme.primary), Hover::paint),
+                (theme.filled(theme.success), Hover::paint),
+                (theme.filled(theme.error), Hover::paint),
+                (theme.text().bg(theme.keycap), Hover::paint_shortcut),
+                (theme.muted_on(theme.background), Hover::paint_shortcut),
+                (theme.text().underlined().italic(), Hover::paint),
+            ];
+            let mut terminal = Terminal::new(TestBackend::new(cases.len() as u16, 1))?;
             let draw = |frame: &mut Frame, hovered: bool| {
-                frame.render_widget(
-                    Paragraph::new("X").style(theme.dialog().bg(theme.selection)),
-                    choice,
-                );
-                frame.render_widget(
-                    Paragraph::new("X").style(theme.text().bg(theme.keycap)),
-                    shortcut,
-                );
-                frame.render_widget(
-                    Paragraph::new("X").style(theme.filled(theme.primary)),
-                    focused,
-                );
-
-                if hovered {
-                    Hover::at(Position::new(choice.x, choice.y)).paint(frame, choice, theme);
-                    Hover::at(Position::new(shortcut.x, shortcut.y))
-                        .paint_shortcut(frame, shortcut, theme);
-                    Hover::at(Position::new(focused.x, focused.y)).paint(frame, focused, theme);
+                for (column, &(style, paint)) in cases.iter().enumerate() {
+                    let area = Rect::new(column as u16, 0, 1, 1);
+                    frame.render_widget(Paragraph::new("X").style(style), area);
+                    if hovered {
+                        paint(Hover::at(Position::new(area.x, area.y)), frame, area, theme);
+                    }
                 }
             };
 
@@ -185,11 +181,16 @@ mod tests {
             let hovered = terminal.backend().buffer().content();
 
             for (index, (before, after)) in initial.iter().zip(hovered).enumerate() {
-                assert_ne!(before, after, "{} hover at column {index}", name.label());
+                assert_ne!(
+                    (before.fg, before.bg),
+                    (after.fg, after.bg),
+                    "{} hover at column {index}",
+                    name.label()
+                );
                 assert_eq!(
-                    before.modifier.contains(Modifier::ITALIC),
-                    after.modifier.contains(Modifier::ITALIC),
-                    "{} hover changed italics at column {index}",
+                    before.modifier,
+                    after.modifier,
+                    "{} hover changed text style at column {index}",
                     name.label(),
                 );
             }

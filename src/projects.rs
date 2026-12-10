@@ -487,7 +487,20 @@ mod tests {
                 })?;
                 let buffer = terminal.backend().buffer();
                 assert_eq!(buffer[marker].fg, marker_color, "{theme_name:?} {state:?}");
-                assert_ne!(buffer[name], name_before, "{theme_name:?} hover feedback");
+                assert_ne!(
+                    buffer[name].bg, name_before.bg,
+                    "{theme_name:?} hover background"
+                );
+                assert_eq!(
+                    buffer[name].modifier, name_before.modifier,
+                    "{theme_name:?} title style"
+                );
+                assert!(
+                    !buffer[(name.x, row + ITEM_HEIGHT)]
+                        .modifier
+                        .contains(Modifier::UNDERLINED),
+                    "{theme_name:?} label style"
+                );
             }
         }
         Ok(())
