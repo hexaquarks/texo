@@ -51,23 +51,27 @@ impl Palette {
     }
 }
 
-pub(super) static TERMINAL: Theme = Palette {
-    background: Color::Reset,
-    elevated: Color::Reset,
-    selection: Color::DarkGray,
-    hover: Color::Reset,
-    foreground: Color::Reset,
-    subdued: Color::Reset,
-    primary: Color::Blue,
-    secondary: Color::Magenta,
-    tertiary: Color::Cyan,
-    success: Color::Green,
-    error: Color::LightRed,
-    warning: Color::Yellow,
-    label_blue: Color::Blue,
-    label_lavender: Color::Magenta,
-}
-.theme();
+pub(super) static TERMINAL: Theme = Theme {
+    keycap: Color::DarkGray,
+    hover_keycap: Color::Gray,
+    ..Palette {
+        background: Color::Reset,
+        elevated: Color::Reset,
+        selection: Color::DarkGray,
+        hover: Color::Reset,
+        foreground: Color::Reset,
+        subdued: Color::Reset,
+        primary: Color::Blue,
+        secondary: Color::Magenta,
+        tertiary: Color::Cyan,
+        success: Color::Green,
+        error: Color::LightRed,
+        warning: Color::Yellow,
+        label_blue: Color::Blue,
+        label_lavender: Color::Magenta,
+    }
+    .theme()
+};
 
 // https://github.com/folke/tokyonight.nvim
 pub(super) static TOKYO_NIGHT: Theme = Palette {
@@ -182,41 +186,51 @@ pub(super) static ONE_LIGHT: Theme = Palette {
 .theme();
 
 // https://ethanschoonover.com/solarized/
-pub(super) static SOLARIZED_DARK: Theme = Palette {
-    background: Color::Rgb(0, 43, 54),
-    elevated: Color::Rgb(7, 54, 66),
-    selection: Color::Rgb(7, 54, 66),
-    hover: Color::Rgb(7, 54, 66),
-    foreground: Color::Rgb(147, 161, 161),
-    subdued: Color::Rgb(147, 161, 161),
-    primary: Color::Rgb(38, 139, 210),
-    secondary: Color::Rgb(108, 113, 196),
-    tertiary: Color::Rgb(42, 161, 152),
-    success: Color::Rgb(133, 153, 0),
-    error: Color::Rgb(220, 50, 47),
-    warning: Color::Rgb(181, 137, 0),
-    label_blue: Color::Rgb(38, 139, 210),
-    label_lavender: Color::Rgb(108, 113, 196),
-}
-.theme();
+pub(super) static SOLARIZED_DARK: Theme = Theme {
+    button: Color::Rgb(0, 43, 54),
+    keycap: Color::Rgb(147, 161, 161),
+    hover_keycap: Color::Rgb(238, 232, 213),
+    ..Palette {
+        background: Color::Rgb(0, 43, 54),
+        elevated: Color::Rgb(7, 54, 66),
+        selection: Color::Rgb(7, 54, 66),
+        hover: Color::Rgb(7, 54, 66),
+        foreground: Color::Rgb(147, 161, 161),
+        subdued: Color::Rgb(147, 161, 161),
+        primary: Color::Rgb(38, 139, 210),
+        secondary: Color::Rgb(108, 113, 196),
+        tertiary: Color::Rgb(42, 161, 152),
+        success: Color::Rgb(133, 153, 0),
+        error: Color::Rgb(220, 50, 47),
+        warning: Color::Rgb(181, 137, 0),
+        label_blue: Color::Rgb(38, 139, 210),
+        label_lavender: Color::Rgb(108, 113, 196),
+    }
+    .theme()
+};
 
-pub(super) static SOLARIZED_LIGHT: Theme = Palette {
-    background: Color::Rgb(253, 246, 227),
-    elevated: Color::Rgb(238, 232, 213),
-    selection: Color::Rgb(238, 232, 213),
-    hover: Color::Rgb(238, 232, 213),
-    foreground: Color::Rgb(7, 54, 66),
-    subdued: Color::Rgb(7, 54, 66),
-    primary: Color::Rgb(38, 139, 210),
-    secondary: Color::Rgb(108, 113, 196),
-    tertiary: Color::Rgb(42, 161, 152),
-    success: Color::Rgb(133, 153, 0),
-    error: Color::Rgb(220, 50, 47),
-    warning: Color::Rgb(181, 137, 0),
-    label_blue: Color::Rgb(38, 139, 210),
-    label_lavender: Color::Rgb(108, 113, 196),
-}
-.theme();
+pub(super) static SOLARIZED_LIGHT: Theme = Theme {
+    button: Color::Rgb(253, 246, 227),
+    keycap: Color::Rgb(88, 110, 117),
+    hover_keycap: Color::Rgb(7, 54, 66),
+    ..Palette {
+        background: Color::Rgb(253, 246, 227),
+        elevated: Color::Rgb(238, 232, 213),
+        selection: Color::Rgb(238, 232, 213),
+        hover: Color::Rgb(238, 232, 213),
+        foreground: Color::Rgb(7, 54, 66),
+        subdued: Color::Rgb(7, 54, 66),
+        primary: Color::Rgb(38, 139, 210),
+        secondary: Color::Rgb(108, 113, 196),
+        tertiary: Color::Rgb(42, 161, 152),
+        success: Color::Rgb(133, 153, 0),
+        error: Color::Rgb(220, 50, 47),
+        warning: Color::Rgb(181, 137, 0),
+        label_blue: Color::Rgb(38, 139, 210),
+        label_lavender: Color::Rgb(108, 113, 196),
+    }
+    .theme()
+};
 
 // https://github.com/rebelot/kanagawa.nvim
 pub(super) static KANAGAWA_WAVE: Theme = Palette {

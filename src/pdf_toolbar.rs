@@ -97,7 +97,7 @@ impl App {
             theme.muted_on(theme.button)
         };
         let export_style = if export_enabled {
-            theme.text().bg(theme.keycap).bold()
+            theme.on(theme.foreground, theme.keycap).bold()
         } else {
             theme.muted_on(theme.button)
         };

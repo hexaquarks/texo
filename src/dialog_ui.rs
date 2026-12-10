@@ -7,6 +7,8 @@ use ratatui::{
 use ratatui_textarea::TextArea;
 use texo::theme;
 
+use crate::hover::hover_background;
+
 const FORM_WIDTH: u16 = 76;
 const FORM_MARGIN: Margin = Margin::new(2, 1);
 const FOOTER_HEIGHT: u16 = 4;
@@ -304,24 +306,35 @@ pub fn field(
     area: Rect,
     input: &TextArea<'_>,
     focused: bool,
+    hovered: bool,
     theme: &theme::Theme,
 ) {
-    let mut input = input.clone();
-    input.set_style(theme.dialog().bg(theme.selection));
-    input.set_cursor_line_style(theme.dialog().bg(theme.selection));
-    input.set_cursor_style(if focused {
-        theme.filled(theme.primary)
+    let surface = if hovered {
+        hover_background(theme.elevated, theme.hover, theme)
     } else {
-        theme.dialog().bg(theme.selection)
+        theme.elevated
+    };
+    let style = theme.on(theme.foreground, surface);
+    let outline = theme.input_outline(surface, focused);
+
+    let mut input = input.clone();
+    input.set_style(style);
+    input.set_cursor_line_style(style);
+    input.set_selection_style(theme.input_selection());
+    input.set_cursor_style(if focused {
+        theme.input_caret(surface)
+    } else {
+        style
     });
+    if !focused {
+        input.cancel_selection();
+    }
+
     input.set_block(
         Block::bordered()
             .padding(Padding::horizontal(1))
-            .border_style(if focused {
-                theme.dialog_title()
-            } else {
-                theme.muted()
-            }),
+            .style(style)
+            .border_style(outline),
     );
     frame.render_widget(&input, area);
 }
@@ -330,6 +343,42 @@ pub fn field(
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn field_text_and_padding_share_a_surface_in_every_theme() -> anyhow::Result<()> {
+        use texo::theme::ThemeName;
+
+        for name in ThemeName::ALL {
+            let theme = name.palette();
+            let area = Rect::new(0, 0, 24, 3);
+            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+            let mut input = TextArea::new(vec!["Application.pdf".to_owned()]);
+            crate::terminal::move_to_input_end(&mut input);
+
+            for focused in [false, true] {
+                let mut resting_surface = theme.elevated;
+
+                for hovered in [false, true] {
+                    terminal.draw(|frame| {
+                        frame.render_widget(Block::default().style(theme.dialog()), area);
+                        field(frame, area, &input, focused, hovered, theme);
+                    })?;
+                    let buffer = terminal.backend().buffer();
+                    let text = &buffer[(2, 1)];
+                    let padding = &buffer[(20, 1)];
+
+                    assert_eq!(text.symbol(), "A");
+                    assert_eq!(text.bg, padding.bg, "{}", name.label());
+                    if hovered {
+                        assert_ne!(text.bg, resting_surface, "{}", name.label());
+                    } else {
+                        resting_surface = text.bg;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn button_pair_highlights_only_the_focused_action() -> anyhow::Result<()> {

@@ -671,3 +671,48 @@ fn maximize_hitbox_matches_the_rendered_shortcut_and_action() {
     }
     assert!(Assistant::maximize_button(Rect::new(0, 0, 40, 2), false, "Ctrl+x").is_empty());
 }
+
+#[test]
+fn composer_hover_uses_one_surface_across_prompt_text_and_padding() -> anyhow::Result<()> {
+    use crate::hover::Hover;
+    use ratatui::{Terminal, backend::TestBackend, layout::Position};
+
+    let area = Rect::new(0, 0, 70, 20);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+
+    for name in theme::ThemeName::ALL {
+        let mut assistant = Assistant::new();
+        let input = assistant.input_area(area);
+        let text = Position::new(input.x + 3, input.y + 1);
+        let padding = Position::new(input.right() - 1, input.y);
+        let prompt = Position::new(input.x + 1, input.y + 1);
+
+        let mut draw = |terminal: &mut Terminal<TestBackend>, hover| -> anyhow::Result<()> {
+            terminal.draw(|frame| {
+                assistant.draw(
+                    frame,
+                    area,
+                    true,
+                    false,
+                    "Ctrl+x",
+                    false,
+                    true,
+                    hover,
+                    name.palette(),
+                );
+            })?;
+            Ok(())
+        };
+
+        draw(&mut terminal, Hover::default())?;
+        let idle = terminal.backend().buffer()[padding].bg;
+        draw(&mut terminal, Hover::at(text))?;
+        let buffer = terminal.backend().buffer();
+
+        assert_ne!(buffer[padding].bg, idle, "{}", name.label());
+        assert_eq!(buffer[prompt].bg, buffer[padding].bg, "{}", name.label());
+        assert_eq!(buffer[text].bg, buffer[padding].bg, "{}", name.label());
+    }
+
+    Ok(())
+}

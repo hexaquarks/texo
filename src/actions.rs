@@ -459,26 +459,30 @@ impl ExportDialog {
             Paragraph::new(self.context.as_str()).style(theme.muted()),
             layout.row(0, 1),
         );
+        let folder = layout.row(3, 3);
+        let filename = layout.row(8, 3);
         frame.render_widget(Paragraph::new("Folder"), layout.row(2, 1));
         field(
             frame,
-            layout.row(3, 3),
+            folder,
             &self.folder,
             self.focus == ExportControl::Folder,
+            hover.contains(layout.row(2, 4)),
             theme,
         );
         frame.render_widget(Paragraph::new("Filename"), layout.row(7, 1));
         field(
             frame,
-            layout.row(8, 3),
+            filename,
             &self.input,
             self.focus == ExportControl::Filename,
+            hover.contains(layout.row(7, 4)),
             theme,
         );
         frame.render_widget(
             Paragraph::new(self.message.as_str())
                 .wrap(ratatui::widgets::Wrap { trim: false })
-                .style(theme.on(theme.error, theme.elevated)),
+                .style(theme.on(theme.error, theme.elevated).bold()),
             layout.row(11, 3),
         );
         let focus = match self.focus {
@@ -494,7 +498,6 @@ impl ExportDialog {
             self.overwrite_path.is_some(),
             theme,
         );
-        hover.paint_each(frame, [layout.row(2, 4), layout.row(7, 4)], theme);
         hover.paint_each(frame, layout.buttons, theme);
     }
 }

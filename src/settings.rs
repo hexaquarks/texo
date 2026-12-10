@@ -6,7 +6,9 @@ use ratatui::{
     layout::{Alignment, Margin, Position, Rect},
     style::{Modifier, Style},
     text::Line,
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{
+        Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+    },
 };
 use ratatui_textarea::TextArea;
 use texo::theme::{Theme, ThemeName};
@@ -676,17 +678,15 @@ impl SettingsDialog {
         } else {
             &self.error
         };
+        let message_style = if self.error.is_empty() {
+            theme.dialog()
+        } else {
+            theme.on(theme.error, theme.elevated).bold()
+        };
         frame.render_widget(
             Paragraph::new(message)
                 .wrap(Wrap { trim: false })
-                .style(theme.on(
-                    if self.error.is_empty() {
-                        theme.success
-                    } else {
-                        theme.error
-                    },
-                    theme.elevated,
-                )),
+                .style(message_style),
             self.row(screen, MESSAGE_ROW, 2),
         );
         frame.render_widget(
@@ -709,25 +709,41 @@ impl SettingsDialog {
         let (area, first) = self.theme_menu(frame.area(), highlight);
         frame.render_widget(Clear, area);
 
-        for (offset, &name) in ThemeName::ALL
-            .iter()
-            .skip(first)
-            .take(usize::from(area.height))
-            .enumerate()
-        {
+        let visible = usize::from(area.height);
+        let scrollable = visible < ThemeName::ALL.len() && area.width >= THEME_CONTROL_WIDTH;
+        let surface = if theme.selection == theme.elevated {
+            theme.background
+        } else {
+            theme.selection
+        };
+
+        for (offset, &name) in ThemeName::ALL.iter().skip(first).take(visible).enumerate() {
             let row = Rect::new(area.x, area.y + offset as u16, area.width, 1);
             let marker = if name == self.theme { "›" } else { " " };
             let style = if first + offset == highlight {
                 focused_control(theme)
             } else {
-                theme.dialog().bg(theme.selection)
+                theme.on(theme.foreground, surface)
             };
 
             frame.render_widget(
                 Paragraph::new(format!(" {marker} {}", name.label())).style(style),
                 row,
             );
-            hover.paint(frame, row, theme);
+            hover
+                .when(first + offset != highlight)
+                .paint(frame, row, theme);
+        }
+
+        if scrollable {
+            let track = Rect::new(area.right() - 1, area.y, 1, area.height);
+            let thumb = theme.on(theme.foreground, surface);
+            let mut state = ScrollbarState::new(ThemeName::ALL.len() - visible + 1).position(first);
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight).style(thumb),
+                track,
+                &mut state,
+            );
         }
     }
 
@@ -743,7 +759,7 @@ impl SettingsDialog {
             let style = if selected && self.focus == SettingsControl::Mode {
                 focused_control(theme)
             } else if selected {
-                theme.filled(theme.primary)
+                theme.on(theme.primary, theme.selection).bold()
             } else {
                 theme.dialog().bg(theme.selection)
             };
@@ -784,6 +800,7 @@ impl SettingsDialog {
             layout.row(3, 3),
             &self.input,
             self.folder_focus == FolderControl::Destination,
+            hover.contains(layout.row(3, 3)),
             theme,
         );
         let message = match &self.confirmation {
@@ -820,7 +837,6 @@ impl SettingsDialog {
                 .is_some_and(|confirmation| !confirmation.losses.is_empty()),
             theme,
         );
-        hover.paint(frame, layout.row(3, 3), theme);
         hover.paint_each(frame, layout.buttons, theme);
     }
 }

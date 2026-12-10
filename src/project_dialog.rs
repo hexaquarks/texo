@@ -546,6 +546,7 @@ impl ProjectDialog {
                     layout.row(3, 3),
                     &self.source,
                     self.focus == Control::Source,
+                    field_hover.contains(layout.row(3, 3)),
                     theme,
                 );
                 frame.render_widget(Paragraph::new("Resume name"), layout.row(7, 1));
@@ -554,9 +555,9 @@ impl ProjectDialog {
                     layout.row(8, 3),
                     &self.name,
                     self.focus == Control::Name,
+                    field_hover.contains(layout.row(8, 3)),
                     theme,
                 );
-                field_hover.paint_each(frame, [layout.row(3, 3), layout.row(8, 3)], theme);
                 frame.render_widget(
                     Paragraph::new("Review the files before copying.").style(theme.muted()),
                     layout.row(11, 1),
@@ -567,9 +568,9 @@ impl ProjectDialog {
                     layout.row(3, 3),
                     &self.name,
                     self.focus == Control::Name,
+                    field_hover.contains(layout.row(3, 3)),
                     theme,
                 );
-                field_hover.paint(frame, layout.row(3, 3), theme);
                 let note = if matches!(self.action, Action::DuplicateResume) {
                     "Copies the working copy and supporting files into a new resume."
                 } else {

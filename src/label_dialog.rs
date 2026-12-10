@@ -276,8 +276,14 @@ impl LabelDialog {
         if self.custom {
             let [name_label, name, limits, colors, _] = Self::custom_rows(form);
             frame.render_widget(Paragraph::new("Custom label"), name_label);
-            field(frame, name, &self.name, !self.color_focused, theme);
-            hover.paint(frame, name, theme);
+            field(
+                frame,
+                name,
+                &self.name,
+                !self.color_focused,
+                hover.contains(name),
+                theme,
+            );
             frame.render_widget(
                 Paragraph::new(format!(
                     "Up to {MAX_LABEL_WORDS} words · {MAX_LABEL_CHARS} characters"

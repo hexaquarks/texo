@@ -994,7 +994,8 @@ impl Editor {
             .set_line_number_style(theme.muted_on(theme.background));
         self.text
             .set_selection_style(Style::new().bg(theme.selection));
-        self.text.set_search_style(Style::new().bg(theme.keycap));
+        self.text
+            .set_search_style(theme.on(theme.foreground, theme.keycap));
 
         let panel = Block::default()
             .style(Style::default().bg(theme.background))

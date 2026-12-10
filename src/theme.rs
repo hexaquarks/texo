@@ -238,10 +238,10 @@ static DRACULA: Theme = Theme {
     label_blue: Color::Rgb(98, 114, 164),
     label_teal: Color::Rgb(139, 233, 253),
     label_lavender: Color::Rgb(189, 147, 249),
-    button: Color::Rgb(68, 71, 90),
-    keycap: Color::Rgb(40, 42, 54),
+    button: Color::Rgb(33, 34, 44),
+    keycap: Color::Rgb(68, 71, 90),
     hover: Color::Rgb(68, 71, 90),
-    hover_keycap: Color::Rgb(68, 71, 90),
+    hover_keycap: Color::Rgb(189, 147, 249),
     hover_primary: Color::Rgb(214, 172, 255),
     hover_secondary: Color::Rgb(255, 146, 223),
     hover_success: Color::Rgb(105, 255, 148),
@@ -323,10 +323,46 @@ impl Theme {
         })
     }
 
+    pub fn input_outline(&self, surface: Color, focused: bool) -> Style {
+        let preferred = if focused { self.primary } else { self.divider };
+        let has_visible_outline = !matches!((preferred, surface), (Color::Rgb(..), Color::Rgb(..)))
+            || (contrast(preferred, surface) >= MIN_CONTROL_CONTRAST
+                && contrast(preferred, self.elevated) >= MIN_CONTROL_CONTRAST);
+        let ink = if has_visible_outline {
+            preferred
+        } else if focused {
+            self.ink(self.foreground, surface)
+        } else {
+            self.ink(self.subdued, surface)
+        };
+
+        Style::new().fg(ink).bg(surface)
+    }
+
+    pub fn input_caret(&self, surface: Color) -> Style {
+        if self.background == Color::Reset {
+            return Style::new().reversed();
+        }
+
+        let accent = self.filled(self.primary);
+        let fill = accent.bg.unwrap_or(surface);
+        let caret = if contrast(fill, surface) >= MIN_CONTROL_CONTRAST {
+            accent
+        } else {
+            self.on(surface, self.foreground)
+        };
+
+        caret.remove_modifier(ratatui::style::Modifier::REVERSED)
+    }
+
+    pub fn input_selection(&self) -> Style {
+        self.text().reversed()
+    }
+
     pub fn keycap(&self, key: &str) -> Span<'static> {
         Span::styled(
             format!(" {key} "),
-            Style::default().fg(self.foreground).bg(self.keycap),
+            self.on(self.foreground, self.keycap).bold(),
         )
     }
 
@@ -385,6 +421,7 @@ impl Theme {
 }
 
 const MIN_TEXT_CONTRAST: f64 = 4.5;
+const MIN_CONTROL_CONTRAST: f64 = 3.0;
 
 fn contrast(foreground: Color, background: Color) -> f64 {
     let foreground = luminance(foreground);
@@ -467,6 +504,42 @@ mod tests {
                     "{}: {ratio:.2}:1 on {surface:?}",
                     name.label()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn filled_field_caret_is_visible_on_idle_and_hover_surfaces() {
+        for name in ThemeName::ALL {
+            let theme = name.palette();
+            if name == ThemeName::Terminal {
+                continue;
+            }
+
+            for surface in [theme.background, theme.elevated, theme.hover] {
+                let caret = theme.input_caret(surface);
+                let fill = caret.bg.unwrap();
+                assert!(
+                    contrast(fill, surface) >= MIN_CONTROL_CONTRAST,
+                    "{} caret on {surface:?}",
+                    name.label()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn keycaps_are_readable_and_have_a_distinct_surface() {
+        for name in ThemeName::ALL {
+            let theme = name.palette();
+            let style = theme.keycap("Tab").style;
+            let (Some(ink @ Color::Rgb(..)), Some(chip @ Color::Rgb(..))) = (style.fg, style.bg)
+            else {
+                continue;
+            };
+            assert!(contrast(ink, chip) >= MIN_TEXT_CONTRAST, "{}", name.label());
+            for surface in [theme.background, theme.elevated] {
+                assert_ne!(chip, surface, "{}", name.label());
             }
         }
     }

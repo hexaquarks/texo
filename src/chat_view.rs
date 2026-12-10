@@ -301,18 +301,15 @@ impl Assistant {
         }
 
         let [input, model] = composer_rows(composer);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(theme.button)),
-            input,
-        );
+        let surface = hover.surface(self.input_hit_area(area), theme.button, theme);
+        let input_style = theme.on(theme.foreground, surface);
+
+        frame.render_widget(Block::default().style(input_style), input);
         self.draw_composer_footer(frame, model, focused, prefix, theme);
-        self.input.set_style(theme.text().bg(theme.button));
-        self.input
-            .set_placeholder_style(theme.muted_on(theme.button));
-        self.input
-            .set_selection_style(Style::new().bg(theme.selection));
-        self.input
-            .set_block(input_block().style(Style::default().bg(theme.button)));
+        self.input.set_style(input_style);
+        self.input.set_placeholder_style(theme.muted_on(surface));
+        self.input.set_selection_style(theme.input_selection());
+        self.input.set_block(input_block().style(input_style));
         self.input.set_cursor_style(if focused {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
@@ -321,10 +318,9 @@ impl Assistant {
         frame.render_widget(&self.input, input);
         let prompt = Rect::new(input.x + 1, input.y + 1, PROMPT_WIDTH, 1);
         frame.render_widget(
-            Paragraph::new("› ").style(theme.on(theme.tertiary, theme.button)),
+            Paragraph::new("› ").style(theme.on(theme.tertiary, surface)),
             prompt,
         );
-        hover.paint(frame, self.input_hit_area(area), theme);
     }
 
     fn draw_composer_footer(

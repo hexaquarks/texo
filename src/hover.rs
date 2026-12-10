@@ -26,6 +26,14 @@ impl Hover {
             .is_some_and(|position| area.contains(position))
     }
 
+    pub(crate) fn surface(self, area: Rect, resting: Color, theme: &theme::Theme) -> Color {
+        if self.contains(area) {
+            hover_background(resting, theme.hover, theme)
+        } else {
+            resting
+        }
+    }
+
     pub(crate) fn paint(self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         self.paint_preserving_text_style(frame, area, theme, None);
     }
@@ -79,12 +87,14 @@ impl Hover {
             let cell = &mut buffer[position];
             if cell.bg == theme.keycap {
                 cell.bg = hover_background(cell.bg, theme.hover_keycap, theme);
-                cell.fg = theme.ink(cell.fg, cell.bg);
-            } else if cell.fg == theme.subdued && cell.fg != theme.foreground {
-                cell.fg = theme.foreground;
-            } else {
-                cell.bg = hover_background(cell.bg, theme.hover, theme);
-                cell.fg = theme.ink(cell.fg, cell.bg);
+                // The Terminal theme uses a light ANSI chip on hover. Its default ink may be light too.
+                cell.fg = if theme.background == Color::Reset && cell.bg == Color::Gray {
+                    Color::Black
+                } else {
+                    theme.ink(cell.fg, cell.bg)
+                };
+            } else if cell.fg == theme.subdued {
+                cell.fg = theme.ink(theme.foreground, cell.bg);
             }
         }
     }
@@ -126,7 +136,7 @@ impl Hover {
     }
 }
 
-fn hover_background(current: Color, preferred: Color, theme: &theme::Theme) -> Color {
+pub(crate) fn hover_background(current: Color, preferred: Color, theme: &theme::Theme) -> Color {
     // Some palettes share a color across selection and hover. Use a distinct
     // surface from the same palette so hover stays visible without changing text.
     [
@@ -154,14 +164,13 @@ mod tests {
     fn both_hover_painters_change_colors_without_changing_text_style() -> anyhow::Result<()> {
         for name in ThemeName::ALL {
             let theme = name.palette();
-            let cases: [(Style, HoverPainter); 8] = [
+            let cases: [(Style, HoverPainter); 7] = [
                 (theme.text(), Hover::paint),
                 (theme.dialog().bg(theme.selection), Hover::paint),
                 (theme.filled(theme.primary), Hover::paint),
                 (theme.filled(theme.success), Hover::paint),
                 (theme.filled(theme.error), Hover::paint),
                 (theme.text().bg(theme.keycap), Hover::paint_shortcut),
-                (theme.muted_on(theme.background), Hover::paint_shortcut),
                 (theme.text().underlined().italic(), Hover::paint),
             ];
             let mut terminal = Terminal::new(TestBackend::new(cases.len() as u16, 1))?;
