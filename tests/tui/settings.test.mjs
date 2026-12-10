@@ -11,9 +11,10 @@ test('theme selection previews, cancels, and persists only with Apply changes', 
         await prefix(terminal, 's');
         await terminal.getByText('Texo ▾', { whitespace: 'exact' }).click();
         await terminal.getByText('Dracula').click();
-        await terminal.getByText('Dracula').expect();
+        await terminal.getByText('Dracula ▾', { whitespace: 'exact' }).expect();
         await assert.rejects(readFile(config), { code: 'ENOENT' });
         await terminal.press('Escape');
+        await terminal.getByText('APPEARANCE').expect({ not: true });
 
         await prefix(terminal, 's');
         await terminal.getByText('Texo ▾', { whitespace: 'exact' }).expect();
