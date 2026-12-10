@@ -163,6 +163,8 @@ impl App {
             return self.handle_overlay(event, area);
         }
 
+        // A click cancels the prefix, but must use the footer layout that was on screen.
+        let prefix_was_armed = self.prefix.armed;
         if let Event::Key(key) = event {
             match self.prefix.handle(key) {
                 PrefixInput::Pending => {
@@ -260,7 +262,7 @@ impl App {
                     self.session.editor.paste_text(&text);
                 }
             }
-            Event::Mouse(mouse) => self.handle_mouse(mouse, area),
+            Event::Mouse(mouse) => self.handle_mouse(mouse, area, prefix_was_armed),
             _ => {}
         }
         false
@@ -304,7 +306,7 @@ impl App {
         }
     }
 
-    fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) {
+    fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect, prefix_was_armed: bool) {
         if self.handle_pane_drag(mouse, area) {
             return;
         }
@@ -376,7 +378,7 @@ impl App {
         }
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-            if let Some(action) = self.footer_action(&layout, position) {
+            if let Some(action) = self.footer_action(&layout, position, prefix_was_armed) {
                 self.session.editor.cancel_pending_commands();
                 self.handle_prefix_action(KeyCode::Char(action), area);
                 return;
