@@ -27,7 +27,9 @@ const MODE_ROW: u16 = 1;
 const WRAP_ROW: u16 = 2;
 const APPEARANCE_HEADING_ROW: u16 = 4;
 const THEME_ROW: u16 = 5;
-const THEME_CONTROL_WIDTH: u16 = 22;
+const BUTTON_WIDTH: u16 = 22;
+const BUTTON_GAP: u16 = 2;
+const LABEL_COLUMN_MIN_WIDTH: u16 = 12;
 const WORKSPACE_HEADING_ROW: u16 = 7;
 const WORKSPACE_ROW: u16 = 8;
 const ADVANCED_HEADING_ROW: u16 = 10;
@@ -84,7 +86,10 @@ const FOLDER_CONTROLS: [FolderControl; 3] = [
     FolderControl::Cancel,
     FolderControl::Continue,
 ];
-const STANDARD_CHOICE_WIDTH: u16 = 11;
+const MODE_CHOICES: [(&str, EditingMode); 2] = [
+    ("Standard", EditingMode::Standard),
+    ("Vim", EditingMode::Vim),
+];
 
 pub struct FolderConfirmation {
     pub destination: PathBuf,
@@ -226,22 +231,29 @@ impl SettingsDialog {
         .intersection(inner)
     }
 
+    fn button_columns(row: Rect) -> [Rect; 2] {
+        let available = row
+            .width
+            .saturating_sub(LABEL_COLUMN_MIN_WIDTH + BUTTON_GAP);
+        let width = (available / 2).min(BUTTON_WIDTH);
+        let right = row.right() - width;
+        let left = right.saturating_sub(width + BUTTON_GAP).max(row.x);
+
+        [
+            Rect::new(left, row.y, width, row.height),
+            Rect::new(right, row.y, width, row.height),
+        ]
+    }
+
     fn control_area(&self, screen: Rect, control: SettingsControl) -> Rect {
         let row = self.row(screen, Self::control_row(control), 1);
-        let (offset, width) = match control {
-            SettingsControl::Mode => (row.width.saturating_sub(18), 18),
-            SettingsControl::Wrap => (row.width.saturating_sub(13), 13),
-            SettingsControl::Theme => (
-                row.width.saturating_sub(THEME_CONTROL_WIDTH),
-                THEME_CONTROL_WIDTH,
-            ),
-            SettingsControl::ChangeFolder => (row.width.saturating_sub(11), 11),
-            SettingsControl::OpenConfig => (0, 15),
-            SettingsControl::ReloadConfig => (17, 17),
-            SettingsControl::Cancel => (row.width.saturating_sub(28), 10),
-            SettingsControl::Apply => (row.width.saturating_sub(16), 16),
-        };
-        Rect::new(row.x.saturating_add(offset), row.y, width, row.height).intersection(row)
+        let [left, right] = Self::button_columns(row);
+
+        match control {
+            SettingsControl::Mode => left.union(right),
+            SettingsControl::OpenConfig | SettingsControl::Cancel => left,
+            _ => right,
+        }
     }
 
     fn activate(&mut self, control: SettingsControl) -> Option<SettingsAction> {
@@ -337,16 +349,21 @@ impl SettingsDialog {
                 for control in CONTROLS {
                     let area = self.control_area(screen, control);
                     if area.contains(position) {
-                        self.focus = control;
                         if control == SettingsControl::Mode {
-                            self.editor_preferences.mode =
-                                if mouse.column < area.x + STANDARD_CHOICE_WIDTH {
-                                    EditingMode::Standard
-                                } else {
-                                    EditingMode::Vim
-                                };
+                            let row = self.row(screen, MODE_ROW, 1);
+                            for (button, (_, mode)) in
+                                Self::button_columns(row).into_iter().zip(MODE_CHOICES)
+                            {
+                                if button.contains(position) {
+                                    self.focus = control;
+                                    self.editor_preferences.mode = mode;
+                                    break;
+                                }
+                            }
                             return None;
                         }
+
+                        self.focus = control;
                         return self.activate(control);
                     }
                 }
@@ -612,10 +629,12 @@ impl SettingsDialog {
         }
 
         let folder_row = self.row(screen, WORKSPACE_ROW, 1);
-        let folder_text = crate::projects::sidebar_text(
-            &crate::workspace::display_path(&self.root),
-            folder_row.width.saturating_sub(12),
-        );
+        let change_folder = self.control_area(screen, SettingsControl::ChangeFolder);
+        let path_width = folder_row
+            .width
+            .saturating_sub(change_folder.width + BUTTON_GAP);
+        let folder_text =
+            crate::projects::sidebar_text(&crate::workspace::display_path(&self.root), path_width);
         frame.render_widget(Paragraph::new(folder_text), folder_row);
         frame.render_widget(
             Paragraph::new(format!("{} in config file", self.prefix_label))
@@ -629,7 +648,10 @@ impl SettingsDialog {
         );
 
         let control_hover = hover.when(self.theme_highlight.is_none());
-        let theme_label = format!("{} ▾", self.theme.label());
+        let theme_width = self.control_area(screen, SettingsControl::Theme).width;
+        let theme_name =
+            crate::projects::sidebar_text(self.theme.label(), theme_width.saturating_sub(2));
+        let theme_label = format!("{theme_name} ▾");
         for control in CONTROLS {
             if control == SettingsControl::Mode {
                 self.draw_mode(frame, control_hover, theme);
@@ -710,7 +732,7 @@ impl SettingsDialog {
         frame.render_widget(Clear, area);
 
         let visible = usize::from(area.height);
-        let scrollable = visible < ThemeName::ALL.len() && area.width >= THEME_CONTROL_WIDTH;
+        let scrollable = visible < ThemeName::ALL.len() && area.width >= BUTTON_WIDTH;
         let surface = if theme.selection == theme.elevated {
             theme.background
         } else {
@@ -748,13 +770,8 @@ impl SettingsDialog {
     }
 
     fn draw_mode(&self, frame: &mut Frame, hover: crate::hover::Hover, theme: &Theme) {
-        let area = self.control_area(frame.area(), SettingsControl::Mode);
-        for (offset, width, label, mode) in [
-            (0, STANDARD_CHOICE_WIDTH, "Standard", EditingMode::Standard),
-            (STANDARD_CHOICE_WIDTH, 7, "Vim", EditingMode::Vim),
-        ] {
-            let choice = Rect::new(area.x.saturating_add(offset), area.y, width, area.height)
-                .intersection(area);
+        let row = self.row(frame.area(), MODE_ROW, 1);
+        for (choice, (label, mode)) in Self::button_columns(row).into_iter().zip(MODE_CHOICES) {
             let selected = self.editor_preferences.mode == mode;
             let style = if selected && self.focus == SettingsControl::Mode {
                 focused_control(theme)
@@ -858,6 +875,82 @@ mod tests {
     use super::*;
     use crate::hover::Hover;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn settings_buttons_align_and_share_a_width() {
+        let dialog = SettingsDialog::new(
+            Path::new("/resumes"),
+            Path::new("config.toml"),
+            "Ctrl-x".into(),
+        );
+
+        for width in [120, 72, 50] {
+            let screen = Rect::new(0, 0, width, 25);
+            let bounds = |control| dialog.control_area(screen, control);
+            let theme = bounds(SettingsControl::Theme);
+
+            let mode_row = dialog.row(screen, MODE_ROW, 1);
+            let [standard, vim] = SettingsDialog::button_columns(mode_row);
+            assert_eq!(standard.width, theme.width, "{width} columns");
+            assert_eq!(
+                (vim.x, vim.width),
+                (theme.x, theme.width),
+                "{width} columns"
+            );
+            assert!(standard.right() < vim.x, "{width} columns");
+
+            for (first, second) in [
+                (SettingsControl::OpenConfig, SettingsControl::ReloadConfig),
+                (SettingsControl::Cancel, SettingsControl::Apply),
+            ] {
+                let left = bounds(first);
+                let right = bounds(second);
+                assert_eq!(left.width, theme.width, "{width} columns");
+                assert_eq!(right.width, theme.width, "{width} columns");
+                assert_eq!(right.x, theme.x, "{width} columns");
+                assert!(left.right() < right.x, "{width} columns");
+            }
+
+            for control in [SettingsControl::Wrap, SettingsControl::ChangeFolder] {
+                let button = bounds(control);
+                assert_eq!(
+                    (button.x, button.width),
+                    (theme.x, theme.width),
+                    "{width} columns"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clicking_the_gap_between_mode_buttons_does_not_change_focus_or_mode() {
+        let mut dialog = SettingsDialog::new(
+            Path::new("/resumes"),
+            Path::new("config.toml"),
+            "Ctrl-x".into(),
+        );
+        dialog.focus = SettingsControl::Wrap;
+
+        let screen = Rect::new(0, 0, 72, 21);
+        let row = dialog.row(screen, MODE_ROW, 1);
+        let [standard, vim] = SettingsDialog::button_columns(row);
+        let click = |column| {
+            Event::Mouse(ratatui::crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row: row.y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+
+        dialog.handle_event(click(standard.right()), screen);
+        assert!(dialog.focus == SettingsControl::Wrap);
+        assert!(dialog.editor_preferences.mode == EditingMode::Standard);
+
+        dialog.handle_event(click(vim.x), screen);
+        assert!(dialog.focus == SettingsControl::Mode);
+        assert!(dialog.editor_preferences.mode == EditingMode::Vim);
+    }
 
     #[test]
     fn keyboard_focus_and_the_theme_highlight_are_visible_without_underlining() -> anyhow::Result<()>
