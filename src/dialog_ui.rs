@@ -276,10 +276,10 @@ fn button(
 ) {
     let style = match kind {
         ButtonStyle::Destructive if focused => theme.filled(theme.error),
-        ButtonStyle::Destructive => theme.on(theme.error, theme.selection),
+        ButtonStyle::Destructive => theme.on(theme.error, theme.dialog_control_surface()),
         ButtonStyle::Primary => theme.filled(theme.primary),
         ButtonStyle::Secondary if focused => theme.filled(theme.primary),
-        ButtonStyle::Secondary => theme.dialog().bg(theme.selection),
+        ButtonStyle::Secondary => theme.dialog().bg(theme.dialog_control_surface()),
     };
     let label = if focused {
         format!("› {label}")

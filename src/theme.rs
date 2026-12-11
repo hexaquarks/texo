@@ -299,6 +299,14 @@ impl Theme {
         Style::default().fg(self.foreground).bg(self.elevated)
     }
 
+    pub fn dialog_control_surface(&self) -> Color {
+        if self.selection == self.elevated {
+            self.background
+        } else {
+            self.selection
+        }
+    }
+
     pub fn dialog_title(&self) -> Style {
         self.dialog().fg(self.ink(self.primary, self.elevated))
     }
@@ -403,6 +411,19 @@ impl Theme {
         }
     }
 
+    /// Pick existing palette ink that stays visible across every surface for a marker.
+    pub fn indicator_ink(&self, candidates: &[Color], surfaces: &[Color]) -> Color {
+        candidates
+            .iter()
+            .copied()
+            .find(|&ink| {
+                surfaces
+                    .iter()
+                    .all(|&surface| indicator_has_contrast(ink, surface))
+            })
+            .unwrap_or(self.foreground)
+    }
+
     pub fn filled(&self, color: Color) -> Style {
         if self.background == Color::Reset {
             return self.text().reversed().bold();
@@ -416,12 +437,18 @@ impl Theme {
             return Style::new().fg(self.foreground).bg(color);
         }
 
-        Style::new().fg(self.foreground).bg(self.selection).bold()
+        // An inverse neutral fill still distinguishes the primary action from quiet controls.
+        self.on(self.background, self.foreground).bold()
     }
 }
 
 const MIN_TEXT_CONTRAST: f64 = 4.5;
 const MIN_CONTROL_CONTRAST: f64 = 3.0;
+
+pub fn indicator_has_contrast(ink: Color, surface: Color) -> bool {
+    !matches!((ink, surface), (Color::Rgb(..), Color::Rgb(..)))
+        || contrast(ink, surface) >= MIN_CONTROL_CONTRAST
+}
 
 fn contrast(foreground: Color, background: Color) -> f64 {
     let foreground = luminance(foreground);
@@ -505,6 +532,26 @@ mod tests {
                     name.label()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn dialog_actions_use_distinct_surfaces_with_readable_labels() {
+        for name in ThemeName::ALL {
+            if name == ThemeName::Terminal {
+                continue;
+            }
+
+            let theme = name.palette();
+            let primary = theme.filled(theme.primary);
+            let fill = primary.bg.unwrap();
+            let ink = primary.fg.unwrap();
+
+            let secondary = theme.dialog_control_surface();
+            assert_ne!(fill, secondary, "{name:?} action colors");
+            assert_ne!(fill, theme.elevated, "{name:?} primary and dialog");
+            assert_ne!(secondary, theme.elevated, "{name:?} secondary and dialog");
+            assert!(contrast(ink, fill) >= MIN_TEXT_CONTRAST, "{name:?} ink");
         }
     }
 

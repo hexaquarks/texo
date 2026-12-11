@@ -1047,6 +1047,7 @@ impl Editor {
                     let cell = &mut frame.buffer_mut()[(content.x + x, content.y + y)];
                     if cell.bg == theme.background {
                         cell.set_bg(theme.elevated);
+                        cell.set_fg(theme.ink(cell.fg, theme.elevated));
                     }
                 }
 
@@ -1473,6 +1474,34 @@ mod tests {
 
         highlighting.update(&["Plain resume".to_owned()], &theme::TEXO);
         assert_eq!(highlighting.colors[0], vec![theme::TEXO.foreground; 12]);
+        Ok(())
+    }
+
+    #[test]
+    fn problem_line_keeps_syntax_readable_on_its_raised_surface() -> Result<()> {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("resume.tex");
+        let source = r"\section{Experience}";
+        fs::write(&path, source)?;
+        let mut editor = Editor::open(path)?;
+        let mut terminal = Terminal::new(TestBackend::new(40, 6))?;
+        let theme = theme::ThemeName::Nord.palette();
+
+        terminal.draw(|frame| {
+            editor.draw(frame, frame.area(), false, theme);
+            editor.draw_problems(frame, frame.area(), &[1], theme);
+        })?;
+
+        let x = theme::PANEL_PADDING + editor.text.line_number_width() + r"\section{".len() as u16;
+        let argument = &terminal.backend().buffer()[(x, 1)];
+        assert_eq!(argument.symbol(), "E");
+        assert_eq!(argument.bg, theme.elevated);
+        assert_eq!(
+            argument.fg,
+            theme.ink(theme.syntax_argument, theme.elevated)
+        );
         Ok(())
     }
 

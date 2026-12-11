@@ -7,13 +7,16 @@ use anyhow::Result;
 use ratatui::{
     Frame,
     layout::{Margin, Position, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 use texo::theme;
 
-use crate::resume_project::{self, Catalog, Project};
+use crate::{
+    hover::hover_background,
+    resume_project::{self, Catalog, Project},
+};
 
 const HEADER_HEIGHT: u16 = 4;
 const SECTION_HEADER_GAP: u16 = 1;
@@ -37,15 +40,23 @@ pub enum BuildState {
 
 impl BuildState {
     fn marker(self, animation_frame: usize, theme: &theme::Theme) -> Span<'static> {
-        let (symbol, color) = match self {
-            Self::Empty => ("○", theme.subdued),
+        // Choose the marker color once for every row state so hovering never changes it.
+        let surfaces = [
+            theme.background,
+            theme.selection,
+            hover_background(theme.background, theme.hover, theme),
+            hover_background(theme.selection, theme.hover, theme),
+        ];
+        let (symbol, candidates): (&str, &[Color]) = match self {
+            Self::Empty => ("○", &[theme.subdued]),
             Self::Building => (
                 BUILD_SPINNER_FRAMES[animation_frame % BUILD_SPINNER_FRAMES.len()],
-                theme.secondary,
+                &[theme.secondary, theme.primary],
             ),
-            Self::Ready => ("●", theme.success),
-            Self::Failed => ("●", theme.error),
+            Self::Ready => ("●", &[theme.success, theme.tertiary, theme.primary]),
+            Self::Failed => ("●", &[theme.error, theme.warning, theme.secondary]),
         };
+        let color = theme.indicator_ink(candidates, &surfaces);
 
         Span::styled(format!(" {symbol} "), Style::default().fg(color))
     }
@@ -378,7 +389,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
 
         for (state, symbol, color) in [
-            (BuildState::Empty, "○", theme::TEXO.subdued),
+            (BuildState::Empty, "○", theme::TEXO.foreground),
             (BuildState::Ready, "●", theme::TEXO.success),
             (BuildState::Failed, "●", theme::TEXO.error),
         ] {
@@ -462,6 +473,8 @@ mod tests {
 
         for theme_name in ThemeName::ALL {
             let theme = theme_name.palette();
+            let mut ready_color = None;
+
             for state in [
                 BuildState::Empty,
                 BuildState::Building,
@@ -479,7 +492,21 @@ mod tests {
                         theme,
                     );
                 })?;
-                let marker_color = terminal.backend().buffer()[marker].fg;
+                let resting = &terminal.backend().buffer()[marker];
+                let marker_color = resting.fg;
+                assert!(
+                    theme::indicator_has_contrast(marker_color, resting.bg),
+                    "{theme_name:?} {state:?} resting"
+                );
+                if state == BuildState::Ready {
+                    ready_color = Some(marker_color);
+                } else if state == BuildState::Failed {
+                    assert_ne!(
+                        ready_color,
+                        Some(marker_color),
+                        "{theme_name:?} ready and failed"
+                    );
+                }
                 let name_before = terminal.backend().buffer()[name].clone();
 
                 terminal.draw(|frame| {
@@ -487,6 +514,10 @@ mod tests {
                 })?;
                 let buffer = terminal.backend().buffer();
                 assert_eq!(buffer[marker].fg, marker_color, "{theme_name:?} {state:?}");
+                assert!(
+                    theme::indicator_has_contrast(marker_color, buffer[marker].bg),
+                    "{theme_name:?} {state:?} hovered"
+                );
                 assert_ne!(
                     buffer[name].bg, name_before.bg,
                     "{theme_name:?} hover background"
@@ -681,7 +712,7 @@ mod tests {
         );
         assert_eq!(
             buffer[(CONTENT_INSET + 1, list_area(resumes).y)].fg,
-            theme::TEXO.subdued
+            theme::TEXO.foreground
         );
         assert!(!text.contains("notes.tex") && !text.contains("main.pdf"));
         assert_eq!(

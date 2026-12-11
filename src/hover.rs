@@ -53,18 +53,30 @@ impl Hover {
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
             // Prefer the matching hover color for filled actions.
-            let preferred_background = if cell.bg == theme.primary {
-                theme.hover_primary
+            let action_hover = if cell.bg == theme.primary {
+                Some(theme.hover_primary)
             } else if cell.bg == theme.success {
-                theme.hover_success
+                Some(theme.hover_success)
             } else if cell.bg == theme.secondary {
-                theme.hover_secondary
+                Some(theme.hover_secondary)
             } else if cell.bg == theme.error {
-                theme.hover_error
+                Some(theme.hover_error)
             } else {
-                theme.hover
+                None
             };
 
+            // When a palette supplies one chip for an action, invert the readable
+            // pair so hover keeps the action's hue and its text contrast.
+            if action_hover == Some(cell.bg)
+                && passive_cell != Some(position)
+                && cell.fg != cell.bg
+                && matches!((cell.fg, cell.bg), (Color::Rgb(..), Color::Rgb(..)))
+            {
+                (cell.fg, cell.bg) = (cell.bg, cell.fg);
+                continue;
+            }
+
+            let preferred_background = action_hover.unwrap_or(theme.hover);
             cell.bg = hover_background(cell.bg, preferred_background, theme);
             if passive_cell == Some(position) {
                 continue;
@@ -159,6 +171,26 @@ mod tests {
     use texo::theme::ThemeName;
 
     type HoverPainter = fn(Hover, &mut Frame, Rect, &theme::Theme);
+
+    #[test]
+    fn hovering_a_filled_action_keeps_its_semantic_color() -> anyhow::Result<()> {
+        let theme = ThemeName::CatppuccinMocha.palette();
+        let area = Rect::new(0, 0, 8, 1);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+
+        terminal.draw(|frame| {
+            frame.render_widget(
+                Paragraph::new("Compile").style(theme.filled(theme.success)),
+                area,
+            );
+            Hover::at(Position::new(0, 0)).paint(frame, area, theme);
+        })?;
+
+        let cell = &terminal.backend().buffer()[(0, 0)];
+        assert_eq!(cell.fg, theme.success);
+        assert_eq!(cell.bg, theme.background);
+        Ok(())
+    }
 
     #[test]
     fn both_hover_painters_change_colors_without_changing_text_style() -> anyhow::Result<()> {

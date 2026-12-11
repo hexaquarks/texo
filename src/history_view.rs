@@ -439,10 +439,10 @@ impl App {
         let content = Projects::history_content_area(area);
         let [working, entries, error_area] = self.history_entry_areas(content);
         let selected = self.session.history.selection.selected().unwrap_or(0);
-        let working_style = if selected == 0 && !self.session.show_proposed {
-            theme.text().bg(theme.selection)
+        let working_surface = if selected == 0 && !self.session.show_proposed {
+            theme.selection
         } else {
-            theme.text()
+            theme.background
         };
         let working_status = if self.session.proposal_review.is_some() {
             if self.session.show_proposed {
@@ -458,9 +458,9 @@ impl App {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from("Working copy"),
-                Line::styled(working_status, theme.muted()),
+                Line::styled(working_status, theme.muted_on(working_surface)),
             ])
-            .style(working_style),
+            .style(theme.text().bg(working_surface)),
             working,
         );
 
@@ -492,7 +492,15 @@ impl App {
                     },
                 );
 
-                ListItem::new(vec![Line::from(label), Line::styled(date, theme.muted())])
+                let surface = if selected == index + 1 {
+                    theme.selection
+                } else {
+                    theme.background
+                };
+                ListItem::new(vec![
+                    Line::from(label),
+                    Line::styled(date, theme.muted_on(surface)),
+                ])
             });
         // Keep the working copy outside the scrolling list so it always remains reachable.
         let mut state = ListState::default()
@@ -520,7 +528,7 @@ impl App {
 
         if let Some(error) = &self.session.history.error {
             frame.render_widget(
-                Paragraph::new(error.as_str()).style(theme.muted()),
+                Paragraph::new(error.as_str()).style(theme.on(theme.error, theme.background)),
                 error_area,
             );
         }
@@ -642,7 +650,7 @@ impl App {
             frame.render_widget(
                 Paragraph::new(format!("Historical build failed\n{error}"))
                     .wrap(Wrap { trim: false })
-                    .style(theme.muted()),
+                    .style(theme.on(theme.error, theme.background)),
                 body,
             );
         } else if view.job.is_some() {

@@ -679,7 +679,7 @@ impl SettingsDialog {
             let style = if self.focus == control {
                 focused_control(theme)
             } else {
-                theme.dialog().bg(theme.selection)
+                theme.dialog().bg(theme.dialog_control_surface())
             };
             let area = self.control_area(screen, control);
             frame.render_widget(
@@ -741,11 +741,7 @@ impl SettingsDialog {
 
         let visible = usize::from(area.height);
         let scrollable = visible < ThemeName::ALL.len() && area.width >= BUTTON_WIDTH;
-        let surface = if theme.selection == theme.elevated {
-            theme.background
-        } else {
-            theme.selection
-        };
+        let surface = theme.dialog_control_surface();
 
         for (offset, &name) in ThemeName::ALL.iter().skip(first).take(visible).enumerate() {
             let row = Rect::new(area.x, area.y + offset as u16, area.width, 1);
@@ -784,9 +780,11 @@ impl SettingsDialog {
             let style = if selected && self.focus == SettingsControl::Mode {
                 focused_control(theme)
             } else if selected {
-                theme.on(theme.primary, theme.selection).bold()
+                theme
+                    .on(theme.primary, theme.dialog_control_surface())
+                    .bold()
             } else {
-                theme.dialog().bg(theme.selection)
+                theme.dialog().bg(theme.dialog_control_surface())
             };
             frame.render_widget(
                 Paragraph::new(label)
@@ -870,9 +868,6 @@ fn focused_control(theme: &Theme) -> Style {
     let fill = theme.filled(theme.primary);
     if fill.add_modifier.contains(Modifier::REVERSED) {
         fill.bg(theme.selection)
-    } else if fill.bg == Some(theme.selection) {
-        // When the accent cannot carry readable text, invert the neutral fill.
-        fill.reversed()
     } else {
         fill.bold()
     }

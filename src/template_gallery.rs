@@ -181,8 +181,7 @@ impl TemplateGallery {
         frame.render_stateful_widget(
             List::new(items).highlight_symbol("› ").highlight_style(
                 theme
-                    .dialog_title()
-                    .bg(theme.selection)
+                    .on(theme.primary, theme.dialog_control_surface())
                     .add_modifier(Modifier::BOLD),
             ),
             list,
