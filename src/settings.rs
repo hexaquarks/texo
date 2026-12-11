@@ -150,6 +150,11 @@ impl SettingsDialog {
         self.editor_preferences != self.original_preferences || self.theme != self.original_theme
     }
 
+    pub fn preview_theme(&self) -> ThemeName {
+        self.theme_highlight
+            .map_or(self.theme, |highlight| ThemeName::ALL[highlight])
+    }
+
     pub fn toggle_mode(&mut self) {
         self.editor_preferences.mode = match self.editor_preferences.mode {
             EditingMode::Standard => EditingMode::Vim,
@@ -700,7 +705,7 @@ impl SettingsDialog {
         buttons(frame, footer, "Apply changes", focus, false, theme);
         control_hover.paint_each(frame, footer, theme);
 
-        let notice = if self.theme != self.original_theme {
+        let notice = if self.preview_theme() != self.theme || self.theme != self.original_theme {
             "Theme preview"
         } else if self.has_staged_preferences() {
             "Preference changes are not applied yet."

@@ -2932,6 +2932,88 @@ fn armed_prefix_is_highlighted_at_the_left_of_the_wide_and_compact_footer() -> a
 }
 
 #[test]
+fn theme_menu_navigation_recolors_workspace_without_staging_or_saving() -> anyhow::Result<()> {
+    let (directory, mut app) = application()?;
+    app.settings_path = directory.path().join("config.toml");
+    let area = Rect::new(0, 0, 120, 35);
+    let editor = app.workspace_layout(area).editor;
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    let press = |app: &mut App, code| {
+        app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)), area);
+    };
+    let mut assert_backdrop = |app: &mut App, name: ThemeName| -> anyhow::Result<()> {
+        let color = theme::modal_backdrop_color(name.palette().primary);
+
+        // A second draw must keep the same preview and dim the workspace only once.
+        for _ in 0..2 {
+            terminal.draw(|frame| app.draw(frame))?;
+            assert_eq!(terminal.backend().buffer()[(editor.x, editor.y)].fg, color);
+        }
+
+        Ok(())
+    };
+
+    app.open_settings();
+    for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
+        press(&mut app, code);
+    }
+
+    for (code, expected) in [
+        (KeyCode::Char('j'), ThemeName::CatppuccinMocha),
+        (KeyCode::Down, ThemeName::CatppuccinLatte),
+        (KeyCode::Up, ThemeName::CatppuccinMocha),
+        (KeyCode::Char('k'), ThemeName::Texo),
+        (KeyCode::End, ThemeName::Vesper),
+        (KeyCode::Home, ThemeName::Texo),
+    ] {
+        press(&mut app, code);
+        assert_backdrop(&mut app, expected)?;
+        assert!(!app.settings.as_ref().unwrap().has_staged_preferences());
+    }
+    assert!(!app.settings_path.exists());
+
+    for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Enter, KeyCode::Down] {
+        press(&mut app, code);
+    }
+    assert_backdrop(&mut app, ThemeName::CatppuccinLatte)?;
+    press(&mut app, KeyCode::Esc);
+    assert_backdrop(&mut app, ThemeName::CatppuccinMocha)?;
+    assert_eq!(
+        app.settings.as_ref().unwrap().theme,
+        ThemeName::CatppuccinMocha
+    );
+    assert!(!app.settings_path.exists());
+
+    for code in [
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Right,
+        KeyCode::Enter,
+    ] {
+        press(&mut app, code);
+    }
+    assert!(app.settings.is_none());
+    assert_eq!(app.saved_theme, ThemeName::CatppuccinMocha);
+    assert_eq!(Settings::load(&app.settings_path)?.theme, app.saved_theme);
+
+    app.open_settings();
+    for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::End] {
+        press(&mut app, code);
+    }
+    press(&mut app, KeyCode::Char(' '));
+    assert_backdrop(&mut app, ThemeName::Vesper)?;
+    press(&mut app, KeyCode::Esc);
+    assert!(app.settings.is_none());
+    assert_eq!(
+        app.theme().primary,
+        ThemeName::CatppuccinMocha.palette().primary
+    );
+    assert_eq!(Settings::load(&app.settings_path)?.theme, app.saved_theme);
+    Ok(())
+}
+
+#[test]
 fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> anyhow::Result<()> {
     use ratatui::layout::Position;
 
