@@ -2876,6 +2876,62 @@ fn maximize_hover_preserves_the_label_background() -> anyhow::Result<()> {
 }
 
 #[test]
+fn armed_prefix_is_highlighted_at_the_left_of_the_wide_and_compact_footer() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    app.prefix = Prefix::new("alt+a")?;
+
+    for (width, height) in [(120, 35), (80, 26)] {
+        let area = Rect::new(0, 0, width, height);
+        let row = app.workspace_layout(area).status.y;
+        let mut terminal = Terminal::new(TestBackend::new(width, height))?;
+
+        terminal.draw(|frame| app.draw(frame))?;
+        let idle = terminal.backend().buffer().clone();
+
+        let arm = Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
+        let escape = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.handle_event(arm.clone(), area);
+        terminal.draw(|frame| app.draw(frame))?;
+
+        let armed = terminal.backend().buffer();
+        let footer: String = (0..width).map(|x| armed[(x, row)].symbol()).collect();
+        assert!(footer.starts_with(" PREFIX "), "{footer}");
+        assert_eq!(armed[(1, row)].bg, texo::theme::ACCENT);
+        assert!(footer.contains("Alt-a t  Hide tree"), "{footer}");
+
+        app.handle_event(escape, area);
+        terminal.draw(|frame| app.draw(frame))?;
+        assert_eq!(terminal.backend().buffer(), &idle);
+
+        app.handle_event(arm.clone(), area);
+        pane_mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            1,
+            row,
+            area,
+        );
+        assert!(app.projects_visible);
+        assert!(!app.prefix.armed);
+
+        app.handle_event(arm, area);
+        let tree_end = footer.find("Hide tree").unwrap() + "Hide tree".len() - 1;
+        pane_mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            tree_end as u16,
+            row,
+            area,
+        );
+        assert!(!app.projects_visible);
+        assert!(!app.prefix.armed);
+        app.projects_visible = true;
+    }
+
+    Ok(())
+}
+
+#[test]
 fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> anyhow::Result<()> {
     use ratatui::layout::Position;
 
@@ -2884,7 +2940,7 @@ fn pointer_motion_highlights_footer_without_acting_and_modal_owns_hover() -> any
     let layout = app.workspace_layout(area);
     let settings = (0..area.width)
         .map(|x| Position::new(x, layout.status.y))
-        .find(|&point| app.footer_action(&layout, point) == Some('s'))
+        .find(|&point| app.footer_action(&layout, point, app.prefix.armed) == Some('s'))
         .expect("visible Settings action");
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
 

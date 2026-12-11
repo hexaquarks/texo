@@ -249,7 +249,7 @@ impl App {
         }
     }
 
-    fn status_bar(&self, layout: &WorkspaceLayout) -> StatusBar {
+    fn status_bar(&self, layout: &WorkspaceLayout, prefix_armed: bool) -> StatusBar {
         let theme = self.theme();
         let area = layout.status;
         let prefix = self.prefix.label();
@@ -288,11 +288,29 @@ impl App {
 
         let controls_width = footer_width(&controls);
         let controls_start = area.right() - controls_width.min(area.width);
+        let show_tree = tree_width + controls_width <= area.width;
+        let left_width = if show_tree { tree_width } else { 0 };
+        let available = controls_start - area.x - left_width;
         let mut status_start = area.x;
         let mut items = Vec::new();
 
-        if tree_width + controls_width <= area.width {
-            let rect = Rect::new(area.x, area.y, tree.width(), area.height);
+        if prefix_armed
+            && !self.overlay_open()
+            && !self.session.assistant.login_open()
+            && let Some(label) = prefix_indicator(available)
+        {
+            let indicator = FooterItem {
+                line: Line::from(label),
+                action: None,
+            };
+            let width = indicator.width();
+            let rect = Rect::new(area.x, area.y, width, area.height);
+            items.push((rect, indicator));
+            status_start += (width + FOOTER_GAP).min(available);
+        }
+
+        if show_tree {
+            let rect = Rect::new(status_start, area.y, tree.width(), area.height);
             items.push((rect, tree));
             status_start += tree_width;
         }
@@ -319,12 +337,13 @@ impl App {
         &self,
         layout: &WorkspaceLayout,
         position: Position,
+        prefix_armed: bool,
     ) -> Option<char> {
         if !layout.status.contains(position) {
             return None;
         }
 
-        self.status_bar(layout)
+        self.status_bar(layout, prefix_armed)
             .items
             .into_iter()
             .find_map(|(rect, item)| {
@@ -344,7 +363,7 @@ impl App {
 
     fn draw_status_bar(&self, frame: &mut Frame, layout: &WorkspaceLayout) {
         let theme = self.theme();
-        let bar = self.status_bar(layout);
+        let bar = self.status_bar(layout, self.prefix.armed);
         frame.render_widget(
             Block::default().style(theme.muted_on(theme.elevated)),
             layout.status,
@@ -926,6 +945,23 @@ fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool, theme: &theme:
 }
 
 const FOOTER_GAP: u16 = 2;
+
+fn prefix_indicator(available: u16) -> Option<Span<'static>> {
+    const LABEL: &str = "PREFIX";
+
+    let highlight = theme::text().fg(theme::BACKGROUND).bg(theme::ACCENT).bold();
+    let padded = theme::keycap(LABEL).style(highlight);
+    let available = usize::from(available);
+
+    // Preserve the existing controls at widths that leave little room for the indicator.
+    if padded.width() <= available {
+        Some(padded)
+    } else if LABEL.len() <= available {
+        Some(Span::styled(LABEL, highlight))
+    } else {
+        None
+    }
+}
 
 struct FooterItem {
     line: Line<'static>,
