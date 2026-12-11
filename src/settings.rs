@@ -36,9 +36,8 @@ const ADVANCED_HEADING_ROW: u16 = 10;
 const PREFIX_ROW: u16 = 11;
 const CONFIG_PATH_ROW: u16 = 12;
 const CONFIG_BUTTONS_ROW: u16 = 13;
-const MESSAGE_ROW: u16 = 14;
-const ACTIONS_ROW: u16 = 16;
-const HELP_ROW: u16 = 18;
+const ACTIONS_ROW: u16 = 15;
+const MESSAGE_ROW: u16 = 17;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsControl {
@@ -190,7 +189,9 @@ impl SettingsDialog {
     }
 
     fn inner(screen: Rect) -> Rect {
-        Self::area(screen).inner(Margin::new(2, 2))
+        let area = Self::area(screen);
+        let vertical_padding = if area.height < DIALOG_HEIGHT { 1 } else { 2 };
+        area.inner(Margin::new(2, vertical_padding))
     }
 
     fn control_row(control: SettingsControl) -> u16 {
@@ -215,8 +216,12 @@ impl SettingsDialog {
         } else {
             Self::control_row(self.focus)
         };
-        let scroll = focus_row
-            .saturating_add(2)
+        let visible_end = if focus_row == ACTIONS_ROW && inner.height >= PAGE_ROWS - ACTIONS_ROW {
+            PAGE_ROWS
+        } else {
+            focus_row.saturating_add(2)
+        };
+        let scroll = visible_end
             .saturating_sub(inner.height)
             .min(PAGE_ROWS.saturating_sub(inner.height));
         if row < scroll {
@@ -653,12 +658,12 @@ impl SettingsDialog {
             crate::projects::sidebar_text(self.theme.label(), theme_width.saturating_sub(2));
         let theme_label = format!("{theme_name} ▾");
         for control in CONTROLS {
-            if control == SettingsControl::Mode {
-                self.draw_mode(frame, control_hover, theme);
-                continue;
-            }
             let label = match control {
-                SettingsControl::Mode => unreachable!(),
+                SettingsControl::Mode => {
+                    self.draw_mode(frame, control_hover, theme);
+                    continue;
+                }
+                SettingsControl::Cancel | SettingsControl::Apply => continue,
                 SettingsControl::Wrap => {
                     if self.editor_preferences.soft_wrap {
                         "[x] Enabled"
@@ -670,8 +675,6 @@ impl SettingsDialog {
                 SettingsControl::ChangeFolder => "Change…",
                 SettingsControl::OpenConfig => "Open config",
                 SettingsControl::ReloadConfig => "Reload config",
-                SettingsControl::Cancel => "Cancel",
-                SettingsControl::Apply => "Apply changes",
             };
             let style = if self.focus == control {
                 focused_control(theme)
@@ -687,6 +690,15 @@ impl SettingsDialog {
             );
             control_hover.paint(frame, area, theme);
         }
+
+        let footer = Self::button_columns(self.row(screen, ACTIONS_ROW, 1));
+        let focus = match self.focus {
+            SettingsControl::Cancel => ButtonFocus::Cancel,
+            SettingsControl::Apply => ButtonFocus::Action,
+            _ => ButtonFocus::Field,
+        };
+        buttons(frame, footer, "Apply changes", focus, false, theme);
+        control_hover.paint_each(frame, footer, theme);
 
         let notice = if self.theme != self.original_theme {
             "Theme preview"
@@ -710,10 +722,6 @@ impl SettingsDialog {
                 .wrap(Wrap { trim: false })
                 .style(message_style),
             self.row(screen, MESSAGE_ROW, 2),
-        );
-        frame.render_widget(
-            Paragraph::new("h/j/k/l or Tab move   Enter select   Esc cancel").style(theme.muted()),
-            self.row(screen, HELP_ROW, 1),
         );
 
         if let Some(highlight) = self.theme_highlight {
@@ -875,6 +883,36 @@ mod tests {
     use super::*;
     use crate::hover::Hover;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn settings_footer_emphasizes_apply_and_pads_the_message_below() -> anyhow::Result<()> {
+        let mut dialog = SettingsDialog::new(
+            Path::new("/resumes"),
+            Path::new("config.toml"),
+            "Ctrl-x".into(),
+        );
+        dialog.editor_preferences.soft_wrap = !dialog.original_preferences.soft_wrap;
+        let theme = &texo::theme::TEXO;
+
+        for (width, height) in [(120, 28), (72, 21)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height))?;
+            let screen = terminal.backend().buffer().area;
+            let cancel = dialog.control_area(screen, SettingsControl::Cancel);
+            let apply = dialog.control_area(screen, SettingsControl::Apply);
+            terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+            let buffer = terminal.backend().buffer();
+
+            assert_eq!(buffer[(apply.x, apply.y)].bg, theme.primary);
+            assert_eq!(buffer[(cancel.x, cancel.y)].bg, theme.selection);
+
+            let message_x = SettingsDialog::inner(screen).x;
+            assert_eq!(buffer[(message_x, apply.y + 1)].symbol(), " ");
+            assert_eq!(buffer[(message_x, apply.y + 2)].symbol(), "P");
+            assert!(!terminal.backend().to_string().contains("h/j/k/l or Tab"));
+        }
+
+        Ok(())
+    }
 
     #[test]
     fn settings_buttons_align_and_share_a_width() {
