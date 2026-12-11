@@ -3,7 +3,6 @@ use std::ops::Range;
 use ratatui::{
     Frame,
     layout::{Margin, Position, Rect},
-    style::Style,
     text::{Line, Span},
     widgets::{Block, Paragraph, Wrap},
 };
@@ -17,8 +16,8 @@ pub(super) const MENU_HEADER_ROWS: u16 = 2;
 const MASKED_KEY_CHARACTERS: usize = 32;
 
 impl LoginDialog {
-    pub fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover) {
-        frame.render_widget(Block::default().style(theme::dialog()), area);
+    pub fn draw(&self, frame: &mut Frame, area: Rect, hover: Hover, theme: &theme::Theme) {
+        frame.render_widget(Block::default().style(theme.dialog()), area);
         let content = dialog_content(area);
         let title = match self.step {
             Step::Provider => "Connect an assistant",
@@ -28,25 +27,25 @@ impl LoginDialog {
             Step::Waiting => "Complete sign-in",
         };
         let title = sidebar_text(title, content.width);
-        let mut lines = vec![Line::styled(title, theme::dialog_title()), Line::default()];
+        let mut lines = vec![Line::styled(title, theme.dialog_title()), Line::default()];
         if matches!(self.step, Step::Provider | Step::Method) {
             for index in self.visible_choices(content) {
                 let label = self.choices()[index].label(self.provider);
-                lines.push(self.choice_line(index, label, content.width));
+                lines.push(self.choice_line(index, label, content.width, theme));
             }
             if self.step == Step::Method && self.provider == Provider::Anthropic {
                 lines.push(Line::default());
                 lines.push(Line::styled(
                     "Claude subscription login is not supported in this version.",
-                    theme::muted(),
+                    theme.muted(),
                 ));
             }
         } else if self.step == Step::Model {
             for index in self.visible_choices(content) {
-                lines.push(self.choice_line(index, &self.models[index], content.width));
+                lines.push(self.choice_line(index, &self.models[index], content.width, theme));
             }
             if self.models.is_empty() {
-                lines.push(theme::shortcuts(&[("Enter", "retry"), ("Esc", "cancel")]));
+                lines.push(theme.shortcuts(&[("Enter", "retry"), ("Esc", "cancel")]));
             }
         } else {
             let text = match self.step {
@@ -72,12 +71,12 @@ impl LoginDialog {
                 }
                 _ => String::new(),
             };
-            lines.push(Line::styled(text, theme::dialog_title()));
+            lines.push(Line::styled(text, theme.dialog_title()));
             if self.step == Step::Key {
                 lines.push(Line::default());
                 lines.push(Line::styled(
                     "Saved in your OS credential store, never in the project.",
-                    theme::muted(),
+                    theme.muted(),
                 ));
             }
         }
@@ -87,25 +86,31 @@ impl LoginDialog {
             bindings.push(("↑↓/jk", "navigate"));
         }
         bindings.extend([("Enter", "select"), ("Esc", "cancel")]);
-        lines.push(theme::shortcuts(&bindings));
+        lines.push(theme.shortcuts(&bindings));
         if !self.error.is_empty() {
             lines.push(Line::default());
             lines.push(Line::from(Span::styled(
                 &self.error,
-                Style::default().fg(theme::ERROR),
+                theme.on(theme.error, theme.elevated),
             )));
         }
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), content);
-        hover.row(frame, self.choice_area(content));
+        hover.row(frame, self.choice_area(content), theme);
     }
 
-    fn choice_line(&self, index: usize, label: &str, width: u16) -> Line<'static> {
+    fn choice_line(
+        &self,
+        index: usize,
+        label: &str,
+        width: u16,
+        theme: &theme::Theme,
+    ) -> Line<'static> {
         let selected = index == self.selection;
         let marker = if selected { "›" } else { " " };
         let style = if selected {
-            theme::dialog_title()
+            theme.dialog_title()
         } else {
-            theme::dialog()
+            theme.dialog()
         };
 
         // Clicks select by row, so a long menu label must fit on one line.

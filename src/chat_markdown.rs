@@ -21,7 +21,38 @@ pub(super) struct Markdown {
 #[derive(Clone)]
 pub(super) struct StyledText {
     pub(super) bytes: Range<usize>,
-    pub(super) style: Style,
+    pub(super) style: MarkdownStyle,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct MarkdownStyle {
+    modifiers: Modifier,
+    foreground: Option<MarkdownInk>,
+    code_background: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkdownInk {
+    Link,
+    Code,
+}
+
+impl MarkdownStyle {
+    pub(super) fn resolve(self, theme: &theme::Theme, surface: ratatui::style::Color) -> Style {
+        let mut style = Style::new().add_modifier(self.modifiers);
+        let surface = if self.code_background {
+            style = style.bg(theme.elevated);
+            theme.elevated
+        } else {
+            surface
+        };
+
+        match self.foreground {
+            Some(MarkdownInk::Link) => style.fg(theme.ink(theme.primary, surface)),
+            Some(MarkdownInk::Code) => style.fg(theme.ink(theme.tertiary, surface)),
+            None => style,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -55,7 +86,7 @@ impl Markdown {
 struct Renderer<'a> {
     text: String,
     styles: Vec<StyledText>,
-    style_stack: Vec<Style>,
+    style_stack: Vec<MarkdownStyle>,
     code_blocks: Vec<Range<usize>>,
     code_start: usize,
     links: Vec<Link>,
@@ -98,7 +129,7 @@ impl<'a> Renderer<'a> {
 
     fn start(&mut self, tag: Tag<'a>) {
         match tag {
-            Tag::Heading { .. } => self.push_style(Style::new().add_modifier(Modifier::BOLD)),
+            Tag::Heading { .. } => self.push_modifier(Modifier::BOLD),
             Tag::BlockQuote(_) => {
                 self.space_after_block();
                 self.quote_depth += 1;
@@ -115,14 +146,14 @@ impl<'a> Renderer<'a> {
                 self.lists.push(first);
             }
             Tag::Item => self.start_item(),
-            Tag::Emphasis => self.push_style(Style::new().add_modifier(Modifier::ITALIC)),
-            Tag::Strong => self.push_style(Style::new().add_modifier(Modifier::BOLD)),
-            Tag::Strikethrough => self.push_style(Style::new().add_modifier(Modifier::CROSSED_OUT)),
+            Tag::Emphasis => self.push_modifier(Modifier::ITALIC),
+            Tag::Strong => self.push_modifier(Modifier::BOLD),
+            Tag::Strikethrough => self.push_modifier(Modifier::CROSSED_OUT),
             Tag::Link { dest_url, .. } => self.start_destination(dest_url, true),
             Tag::Image { dest_url, .. } => self.start_destination(dest_url, false),
             Tag::TableHead => {
                 self.table_cells = 0;
-                self.push_style(Style::new().add_modifier(Modifier::BOLD));
+                self.push_modifier(Modifier::BOLD);
             }
             Tag::TableRow => self.table_cells = 0,
             Tag::TableCell => {
@@ -195,11 +226,13 @@ impl<'a> Renderer<'a> {
 
         let url = if clickable { web_url(&text) } else { None };
         let style = if url.is_some() {
-            Style::new()
-                .fg(theme::ACCENT)
-                .add_modifier(Modifier::UNDERLINED)
+            MarkdownStyle {
+                foreground: Some(MarkdownInk::Link),
+                modifiers: Modifier::UNDERLINED,
+                ..MarkdownStyle::default()
+            }
         } else {
-            Style::new()
+            MarkdownStyle::default()
         };
 
         self.push_style(style);
@@ -233,9 +266,20 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn push_style(&mut self, style: Style) {
+    fn push_modifier(&mut self, modifier: Modifier) {
+        self.push_style(MarkdownStyle {
+            modifiers: modifier,
+            ..MarkdownStyle::default()
+        });
+    }
+
+    fn push_style(&mut self, style: MarkdownStyle) {
         let parent = self.style_stack.last().copied().unwrap_or_default();
-        self.style_stack.push(parent.patch(style));
+        self.style_stack.push(MarkdownStyle {
+            modifiers: parent.modifiers | style.modifiers,
+            foreground: style.foreground.or(parent.foreground),
+            code_background: parent.code_background || style.code_background,
+        });
     }
 
     fn space_after_block(&mut self) {
@@ -344,8 +388,12 @@ impl<'a> Renderer<'a> {
     }
 }
 
-fn code_style() -> Style {
-    Style::new().fg(theme::TEAL).bg(theme::ELEVATED)
+fn code_style() -> MarkdownStyle {
+    MarkdownStyle {
+        foreground: Some(MarkdownInk::Code),
+        code_background: true,
+        ..MarkdownStyle::default()
+    }
 }
 
 fn web_url(destination: &str) -> Option<Url> {

@@ -6,20 +6,24 @@ use std::{
 use anyhow::Result;
 use ratatui::{
     Frame,
-    layout::{Margin, Rect},
-    style::{Modifier, Style},
+    layout::{Margin, Position, Rect},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 use texo::theme;
 
-use crate::resume_project::{self, Catalog, Project};
+use crate::{
+    hover::hover_background,
+    resume_project::{self, Catalog, Project},
+};
 
 const HEADER_HEIGHT: u16 = 4;
 const SECTION_HEADER_GAP: u16 = 1;
 const CONTENT_INSET: u16 = 1;
 const ITEM_HEIGHT: u16 = 1;
 const PROJECT_MARKER_WIDTH: u16 = 3;
+const PROJECT_MARKER_OFFSET: u16 = 1;
 const MANAGE_BUTTON_WIDTH: u16 = 10;
 
 const BUILD_SPINNER_FRAME_MS: u128 = 100;
@@ -35,16 +39,24 @@ pub enum BuildState {
 }
 
 impl BuildState {
-    fn marker(self, animation_frame: usize) -> Span<'static> {
-        let (symbol, color) = match self {
-            Self::Empty => ("○", theme::MUTED),
+    fn marker(self, animation_frame: usize, theme: &theme::Theme) -> Span<'static> {
+        // Choose the marker color once for every row state so hovering never changes it.
+        let surfaces = [
+            theme.background,
+            theme.selection,
+            hover_background(theme.background, theme.hover, theme),
+            hover_background(theme.selection, theme.hover, theme),
+        ];
+        let (symbol, candidates): (&str, &[Color]) = match self {
+            Self::Empty => ("○", &[theme.subdued]),
             Self::Building => (
                 BUILD_SPINNER_FRAMES[animation_frame % BUILD_SPINNER_FRAMES.len()],
-                theme::LAVENDER,
+                &[theme.secondary, theme.primary],
             ),
-            Self::Ready => ("●", theme::GREEN),
-            Self::Failed => ("●", theme::ERROR),
+            Self::Ready => ("●", &[theme.success, theme.tertiary, theme.primary]),
+            Self::Failed => ("●", &[theme.error, theme.warning, theme.secondary]),
         };
+        let color = theme.indicator_ink(candidates, &surfaces);
 
         Span::styled(format!(" {symbol} "), Style::default().fg(color))
     }
@@ -196,6 +208,10 @@ impl Projects {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The project list shares pane geometry and build state with the workspace."
+    )]
     pub fn draw(
         &mut self,
         frame: &mut Frame,
@@ -204,6 +220,7 @@ impl Projects {
         focused: bool,
         hover: crate::hover::Hover,
         build_state: impl Fn(&Path) -> BuildState,
+        theme: &theme::Theme,
     ) {
         let animation_frame =
             (self.animation_started.elapsed().as_millis() / BUILD_SPINNER_FRAME_MS) as usize;
@@ -213,7 +230,7 @@ impl Projects {
         } else {
             resumes.union(files)
         };
-        frame.render_widget(Block::default().style(theme::text()), sidebar);
+        frame.render_widget(Block::default().style(theme.text()), sidebar);
 
         let inner = resumes.inner(Margin::new(CONTENT_INSET, 1));
         let header = Rect {
@@ -222,21 +239,21 @@ impl Projects {
         };
         frame.render_widget(
             Paragraph::new(vec![
-                Line::styled(" texo", theme::pane_title(true)),
+                Line::styled(" texo", theme.pane_title(true)),
                 Line::styled(
                     format!(" {}", crate::workspace::display_path(&self.root)),
-                    theme::muted(),
+                    theme.muted(),
                 ),
                 Line::default(),
                 Line::styled(
                     "RESUMES",
-                    theme::pane_title(focused && !self.history_focused),
+                    theme.pane_title(focused && !self.history_focused),
                 ),
             ]),
             header,
         );
         frame.render_widget(
-            Paragraph::new("+").style(theme::pane_title(true)),
+            Paragraph::new("+").style(theme.pane_title(true)),
             Self::new_button(resumes),
         );
 
@@ -250,31 +267,33 @@ impl Projects {
             .enumerate()
             .map(|(index, project)| {
                 let selected = self.state.selected() == Some(index);
+                let surface = if selected {
+                    theme.selection
+                } else {
+                    theme.background
+                };
                 let name_style = if selected {
                     Style::default().add_modifier(Modifier::BOLD)
                 } else {
                     Style::default()
                 };
                 let mut lines = vec![Line::from(vec![
-                    build_state(&project.document()).marker(animation_frame),
+                    build_state(&project.document()).marker(animation_frame, theme),
                     Span::styled(sidebar_text(&project.manifest.name, text_width), name_style),
                 ])];
                 if let Some(label) = &project.manifest.label {
-                    lines.push(Line::from(vec![
-                        Span::raw("   "),
-                        Span::styled(
-                            sidebar_text(&label.name, text_width),
-                            Style::default().fg(label.color.color()),
-                        ),
-                    ]));
+                    lines.push(label.color.line(
+                        sidebar_text(&label.name, text_width),
+                        usize::from(PROJECT_MARKER_WIDTH),
+                        surface,
+                        theme,
+                    ));
                 }
-                ListItem::new(lines)
+                ListItem::new(lines).style(Style::new().bg(surface))
             })
             .collect();
         frame.render_stateful_widget(
-            List::new(items)
-                .style(theme::text())
-                .highlight_style(Style::default().bg(theme::SELECTION)),
+            List::new(items).style(theme.text()),
             list_area(resumes),
             &mut self.state,
         );
@@ -282,17 +301,18 @@ impl Projects {
         if let Some(position) = hover.position()
             && let Some((_, row)) = self.row_at(resumes, position.y)
         {
-            hover.paint(frame, row);
+            let marker = Position::new(row.x + PROJECT_MARKER_OFFSET, row.y);
+            hover.paint_preserving_text_style(frame, row, theme, Some(marker));
         }
-        hover.paint(frame, Self::new_button(resumes));
+        hover.paint(frame, Self::new_button(resumes), theme);
 
         let manage = self.manage_button(resumes);
         if !manage.is_empty() {
             frame.render_widget(
-                Paragraph::new(theme::shortcuts(&[("m", "Manage")])).style(theme::text()),
+                Paragraph::new(theme.shortcuts(&[("m", "Manage")])).style(theme.text()),
                 manage,
             );
-            hover.paint_shortcut(frame, manage);
+            hover.paint_shortcut(frame, manage, theme);
         } else if inner.height > HEADER_HEIGHT {
             let note = if !self.catalog.warnings.is_empty() {
                 format!("{} invalid projects", self.catalog.warnings.len())
@@ -300,7 +320,7 @@ impl Projects {
                 "No resumes yet".into()
             };
             frame.render_widget(
-                Paragraph::new(note).style(theme::muted()),
+                Paragraph::new(note).style(theme.muted()),
                 Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
             );
         }
@@ -369,9 +389,9 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
 
         for (state, symbol, color) in [
-            (BuildState::Empty, "○", theme::MUTED),
-            (BuildState::Ready, "●", theme::GREEN),
-            (BuildState::Failed, "●", theme::ERROR),
+            (BuildState::Empty, "○", theme::TEXO.foreground),
+            (BuildState::Ready, "●", theme::TEXO.success),
+            (BuildState::Failed, "●", theme::TEXO.error),
         ] {
             terminal.draw(|frame| {
                 projects.draw(
@@ -381,6 +401,7 @@ mod tests {
                     true,
                     Default::default(),
                     |_| state,
+                    &texo::theme::TEXO,
                 );
             })?;
             let marker = &terminal.backend().buffer()[(CONTENT_INSET + 1, list_area(area).y)];
@@ -388,10 +409,131 @@ mod tests {
             assert_eq!(marker.fg, color);
         }
 
-        let first_frame = BuildState::Building.marker(0);
-        let next_frame = BuildState::Building.marker(1);
+        let first_frame = BuildState::Building.marker(0, &texo::theme::TEXO);
+        let next_frame = BuildState::Building.marker(1, &texo::theme::TEXO);
         assert_ne!(first_frame.content, next_frame.content);
-        assert_eq!(first_frame.style.fg, Some(theme::LAVENDER));
+        assert_eq!(first_frame.style.fg, Some(theme::TEXO.secondary));
+        Ok(())
+    }
+
+    #[test]
+    fn selected_light_theme_label_uses_readable_text_without_a_swatch() -> Result<()> {
+        use crate::resume_label::{LabelColor, ResumeLabel};
+        use texo::theme::ThemeName;
+
+        let workspace = tempfile::tempdir()?;
+        let mut project = resume_project::create(workspace.path(), "Example")?;
+        project.set_label(Some(ResumeLabel::new("Backend", LabelColor::Teal)?))?;
+        let mut projects = Projects::new(workspace.path().to_path_buf(), &project.document())?;
+        let mut terminal = Terminal::new(TestBackend::new(24, 18))?;
+        let area = terminal.backend().buffer().area;
+        let theme = ThemeName::CatppuccinLatte.palette();
+
+        terminal.draw(|frame| {
+            projects.draw(
+                frame,
+                area,
+                Rect::default(),
+                true,
+                Default::default(),
+                |_| BuildState::Empty,
+                theme,
+            )
+        })?;
+
+        let buffer = terminal.backend().buffer();
+        let label_row = list_area(area).y + ITEM_HEIGHT;
+        let text = &buffer[(CONTENT_INSET + 3, label_row)];
+        assert_eq!(text.symbol(), "B");
+        assert_eq!(text.fg, theme.foreground);
+        assert_eq!(text.bg, theme.selection);
+        assert_eq!(buffer[(CONTENT_INSET + 1, label_row)].bg, theme.selection);
+        Ok(())
+    }
+
+    #[test]
+    fn hovering_a_project_keeps_its_build_marker_color_in_every_theme() -> Result<()> {
+        use crate::{
+            hover::Hover,
+            resume_label::{LabelColor, ResumeLabel},
+        };
+        use ratatui::layout::Position;
+        use texo::theme::ThemeName;
+
+        let workspace = tempfile::tempdir()?;
+        let mut project = resume_project::create(workspace.path(), "Example")?;
+        project.set_label(Some(ResumeLabel::new("Backend", LabelColor::Teal)?))?;
+        let mut projects = Projects::new(workspace.path().to_path_buf(), &project.document())?;
+        let mut terminal = Terminal::new(TestBackend::new(24, 18))?;
+        let area = terminal.backend().buffer().area;
+        let row = list_area(area).y;
+        let marker = Position::new(CONTENT_INSET + 1, row);
+        let name = Position::new(CONTENT_INSET + PROJECT_MARKER_WIDTH, row);
+        let hover = Hover::at(Position::new(name.x, row + ITEM_HEIGHT));
+
+        for theme_name in ThemeName::ALL {
+            let theme = theme_name.palette();
+            let mut ready_color = None;
+
+            for state in [
+                BuildState::Empty,
+                BuildState::Building,
+                BuildState::Ready,
+                BuildState::Failed,
+            ] {
+                terminal.draw(|frame| {
+                    projects.draw(
+                        frame,
+                        area,
+                        Rect::default(),
+                        true,
+                        Hover::default(),
+                        |_| state,
+                        theme,
+                    );
+                })?;
+                let resting = &terminal.backend().buffer()[marker];
+                let marker_color = resting.fg;
+                assert!(
+                    theme::indicator_has_contrast(marker_color, resting.bg),
+                    "{theme_name:?} {state:?} resting"
+                );
+                if state == BuildState::Ready {
+                    ready_color = Some(marker_color);
+                } else if state == BuildState::Failed {
+                    assert_ne!(
+                        ready_color,
+                        Some(marker_color),
+                        "{theme_name:?} ready and failed"
+                    );
+                }
+                let name_before = terminal.backend().buffer()[name].clone();
+
+                terminal.draw(|frame| {
+                    projects.draw(frame, area, Rect::default(), true, hover, |_| state, theme);
+                })?;
+                let buffer = terminal.backend().buffer();
+                assert_eq!(buffer[marker].fg, marker_color, "{theme_name:?} {state:?}");
+                assert!(
+                    theme::indicator_has_contrast(marker_color, buffer[marker].bg),
+                    "{theme_name:?} {state:?} hovered"
+                );
+                assert_ne!(
+                    buffer[name].bg, name_before.bg,
+                    "{theme_name:?} hover background"
+                );
+                assert_eq!(
+                    buffer[name].modifier, name_before.modifier,
+                    "{theme_name:?} title style"
+                );
+                assert!(
+                    !buffer[(name.x, row + ITEM_HEIGHT)]
+                        .modifier
+                        .contains(Modifier::UNDERLINED),
+                    "{theme_name:?} label style"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -415,14 +557,21 @@ mod tests {
                 true,
                 Default::default(),
                 |_| BuildState::Empty,
+                &texo::theme::TEXO,
             )
         })?;
         let buffer = terminal.backend().buffer();
         let name_row = list_area(area).y + ITEM_HEIGHT;
         let label_row = name_row + ITEM_HEIGHT;
         assert_eq!(buffer[(CONTENT_INSET + 3, label_row)].symbol(), "B");
-        assert_eq!(buffer[(CONTENT_INSET + 3, label_row)].fg, theme::TEAL);
-        assert_eq!(buffer[(CONTENT_INSET + 3, label_row)].bg, theme::SELECTION);
+        assert_eq!(
+            buffer[(CONTENT_INSET + 3, label_row)].fg,
+            theme::TEXO.tertiary
+        );
+        assert_eq!(
+            buffer[(CONTENT_INSET + 3, label_row)].bg,
+            theme::TEXO.selection
+        );
         assert!(
             buffer[(CONTENT_INSET + 3, name_row)]
                 .modifier
@@ -456,6 +605,7 @@ mod tests {
                     true,
                     Default::default(),
                     |_| BuildState::Empty,
+                    &texo::theme::TEXO,
                 )
             })?;
             let list = list_area(area);
@@ -494,6 +644,7 @@ mod tests {
                 true,
                 Default::default(),
                 |_| BuildState::Empty,
+                &texo::theme::TEXO,
             )
         })?;
         let buffer = terminal.backend().buffer();
@@ -531,9 +682,15 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(24, 32))?;
 
         terminal.draw(|frame| {
-            projects.draw(frame, resumes, files, false, Default::default(), |_| {
-                BuildState::Empty
-            })
+            projects.draw(
+                frame,
+                resumes,
+                files,
+                false,
+                Default::default(),
+                |_| BuildState::Empty,
+                &texo::theme::TEXO,
+            )
         })?;
         let buffer = terminal.backend().buffer();
         let rows: Vec<String> = (0..32)
@@ -555,12 +712,12 @@ mod tests {
         );
         assert_eq!(
             buffer[(CONTENT_INSET + 1, list_area(resumes).y)].fg,
-            theme::MUTED
+            theme::TEXO.foreground
         );
         assert!(!text.contains("notes.tex") && !text.contains("main.pdf"));
         assert_eq!(
             buffer[(CONTENT_INSET, list_area(resumes).y)].bg,
-            theme::SELECTION
+            theme::TEXO.selection
         );
         assert_eq!(buffer[(0, 0)].symbol(), " ");
         assert_eq!(buffer[(0, files.y)].symbol(), " ");
@@ -573,18 +730,24 @@ mod tests {
         );
         assert_ne!(
             buffer[(CONTENT_INSET, list_area(resumes).y + ITEM_HEIGHT)].bg,
-            theme::SELECTION
+            theme::TEXO.selection
         );
 
         terminal.draw(|frame| {
-            projects.draw(frame, resumes, files, true, Default::default(), |_| {
-                BuildState::Empty
-            })
+            projects.draw(
+                frame,
+                resumes,
+                files,
+                true,
+                Default::default(),
+                |_| BuildState::Empty,
+                &texo::theme::TEXO,
+            )
         })?;
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(CONTENT_INSET, list_area(resumes).y)].bg,
-            theme::SELECTION
+            theme::TEXO.selection
         );
         assert_eq!(buffer[(0, 0)].symbol(), " ");
         assert!(projects.select_at(resumes, list_area(resumes).y + ITEM_HEIGHT));

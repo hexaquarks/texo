@@ -1,5 +1,6 @@
 use super::chat_view::MAX_INPUT_ROWS;
 use super::*;
+use texo::theme;
 
 #[test]
 fn review_confirmation_is_appended_and_scrolls_into_view() {
@@ -79,6 +80,7 @@ fn switching_providers_clears_old_conversation_without_changing_the_document() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -115,6 +117,7 @@ fn model_command_completes_and_current_model_renders_below_input() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -124,7 +127,10 @@ fn model_command_completes_and_current_model_renders_below_input() {
         .map(|x| buffer[(x, input.bottom())].symbol())
         .collect();
     assert!(footer.contains("gpt-selected"));
-    assert_eq!(buffer[(input.x, input.bottom())].bg, theme::BACKGROUND);
+    assert_eq!(
+        buffer[(input.x, input.bottom())].bg,
+        texo::theme::TEXO.background
+    );
     assert_eq!(input.x, area.x + theme::PANEL_PADDING);
     assert!(!assistant.click(area, input.x + 1, input.bottom()));
     for width in [8, 15, 30] {
@@ -141,6 +147,7 @@ fn model_command_completes_and_current_model_renders_below_input() {
                     false,
                     true,
                     Default::default(),
+                    &texo::theme::TEXO,
                 )
             })
             .unwrap();
@@ -168,8 +175,8 @@ fn transcript_uses_prompt_markers_and_compact_plain_responses() {
     assert!(rendered.contains("> Shorten my bullets."));
     assert!(rendered.contains("• Tighter wording."));
     assert!(rendered.contains("Facts preserved."));
-    assert_eq!(buffer[(59, 0)].bg, theme::ELEVATED);
-    assert_eq!(buffer[(59, 3)].bg, theme::BACKGROUND);
+    assert_eq!(buffer[(59, 0)].bg, texo::theme::TEXO.elevated);
+    assert_eq!(buffer[(59, 3)].bg, texo::theme::TEXO.background);
     assert!(!rendered.contains("◉"));
 }
 
@@ -186,7 +193,7 @@ fn request_states_render_distinct_markers_in_the_same_column() {
         &mut assistant,
         &mut terminal,
         "◦ Waiting for reply",
-        theme::MUTED,
+        theme::TEXO.subdued,
     );
 
     reply
@@ -204,7 +211,7 @@ fn request_states_render_distinct_markers_in_the_same_column() {
         &mut assistant,
         &mut terminal,
         "• A reply can mention an error.",
-        theme::GREEN,
+        theme::TEXO.success,
     );
 
     let failed = assistant.pending_request(String::new());
@@ -218,7 +225,7 @@ fn request_states_render_distinct_markers_in_the_same_column() {
         &mut assistant,
         &mut terminal,
         "! Provider unavailable.",
-        theme::ERROR,
+        theme::TEXO.error,
     );
 
     let _pending = assistant.pending_request(String::new());
@@ -227,7 +234,7 @@ fn request_states_render_distinct_markers_in_the_same_column() {
         &mut assistant,
         &mut terminal,
         "– Request cancelled.",
-        theme::MUTED,
+        theme::TEXO.subdued,
     );
     let rendered: String = terminal
         .backend()
@@ -256,6 +263,7 @@ fn assert_chat_marker(
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -322,6 +330,7 @@ fn chat_header_shades_the_configured_shortcut_without_state_labels_or_send_butto
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -339,8 +348,8 @@ fn chat_header_shades_the_configured_shortcut_without_state_labels_or_send_butto
     let description = (0..70)
         .find(|column| buffer[(*column, 1)].symbol() == "M")
         .unwrap();
-    assert_eq!(buffer[(key, 1)].bg, theme::KEYCAP);
-    assert_eq!(buffer[(description, 1)].bg, theme::BACKGROUND);
+    assert_eq!(buffer[(key, 1)].bg, texo::theme::TEXO.keycap);
+    assert_eq!(buffer[(description, 1)].bg, texo::theme::TEXO.background);
 }
 
 fn composer_text(
@@ -378,6 +387,7 @@ fn composer_wraps_grows_and_shrinks_without_changing_the_prompt_or_undo() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -396,6 +406,7 @@ fn composer_wraps_grows_and_shrinks_without_changing_the_prompt_or_undo() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -434,6 +445,7 @@ fn composer_wraps_grows_and_shrinks_without_changing_the_prompt_or_undo() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -461,6 +473,7 @@ fn composer_bounds_long_pastes_and_keeps_the_cursor_visible_after_resize() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -484,6 +497,7 @@ fn composer_bounds_long_pastes_and_keeps_the_cursor_visible_after_resize() {
                     false,
                     true,
                     Default::default(),
+                    &texo::theme::TEXO,
                 )
             })
             .unwrap();
@@ -512,6 +526,7 @@ fn wrapped_composer_clicks_and_navigation_follow_visual_rows() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -543,6 +558,7 @@ fn wrapped_composer_clicks_and_navigation_follow_visual_rows() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -579,6 +595,7 @@ fn composer_preserves_explicit_newlines_and_shrinks_after_clear() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -600,6 +617,7 @@ fn composer_preserves_explicit_newlines_and_shrinks_after_clear() {
                 false,
                 true,
                 Default::default(),
+                &texo::theme::TEXO,
             )
         })
         .unwrap();
@@ -631,6 +649,7 @@ fn maximize_hitbox_matches_the_rendered_shortcut_and_action() {
                             false,
                             true,
                             Default::default(),
+                            &texo::theme::TEXO,
                         )
                     })
                     .unwrap();
@@ -638,17 +657,62 @@ fn maximize_hitbox_matches_the_rendered_shortcut_and_action() {
                 let button = Assistant::maximize_button(area, maximized, prefix);
                 let buffer = terminal.backend().buffer();
                 let action = if maximized { "Restore" } else { "Maximize" };
-                let hint = theme::shortcuts(&[(&format!("{prefix} u"), action)]);
+                let hint = theme::TEXO.shortcuts(&[(&format!("{prefix} u"), action)]);
                 let rendered: String = (button.x..button.right())
                     .map(|x| buffer[(x, button.y)].symbol())
                     .collect();
 
                 assert_eq!(rendered, hint.to_string());
-                assert_eq!(buffer[(button.x, button.y)].bg, theme::KEYCAP);
+                assert_eq!(buffer[(button.x, button.y)].bg, texo::theme::TEXO.keycap);
                 assert_eq!(buffer[(button.x - 1, button.y)].symbol(), " ");
                 assert_eq!(buffer[(button.right(), button.y)].symbol(), " ");
             }
         }
     }
     assert!(Assistant::maximize_button(Rect::new(0, 0, 40, 2), false, "Ctrl+x").is_empty());
+}
+
+#[test]
+fn composer_hover_uses_one_surface_across_prompt_text_and_padding() -> anyhow::Result<()> {
+    use crate::hover::Hover;
+    use ratatui::{Terminal, backend::TestBackend, layout::Position};
+
+    let area = Rect::new(0, 0, 70, 20);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+
+    for name in theme::ThemeName::ALL {
+        let mut assistant = Assistant::new();
+        let input = assistant.input_area(area);
+        let text = Position::new(input.x + 3, input.y + 1);
+        let padding = Position::new(input.right() - 1, input.y);
+        let prompt = Position::new(input.x + 1, input.y + 1);
+
+        let mut draw = |terminal: &mut Terminal<TestBackend>, hover| -> anyhow::Result<()> {
+            terminal.draw(|frame| {
+                assistant.draw(
+                    frame,
+                    area,
+                    true,
+                    false,
+                    "Ctrl+x",
+                    false,
+                    true,
+                    hover,
+                    name.palette(),
+                );
+            })?;
+            Ok(())
+        };
+
+        draw(&mut terminal, Hover::default())?;
+        let idle = terminal.backend().buffer()[padding].bg;
+        draw(&mut terminal, Hover::at(text))?;
+        let buffer = terminal.backend().buffer();
+
+        assert_ne!(buffer[padding].bg, idle, "{}", name.label());
+        assert_eq!(buffer[prompt].bg, buffer[padding].bg, "{}", name.label());
+        assert_eq!(buffer[text].bg, buffer[padding].bg, "{}", name.label());
+    }
+
+    Ok(())
 }

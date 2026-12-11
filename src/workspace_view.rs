@@ -133,10 +133,11 @@ impl App {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame) {
+        let theme = self.theme();
         self.restore_hidden_column_pane();
 
         let area = frame.area();
-        frame.render_widget(Block::default().style(theme::text()), area);
+        frame.render_widget(Block::default().style(theme.text()), area);
 
         let layout = self.workspace_layout(area);
         let hover = self.workspace_hover();
@@ -157,13 +158,19 @@ impl App {
                             .unwrap_or_default()
                     }
                 },
+                theme,
             );
             self.draw_history_sidebar(frame, layout.files);
         }
-        draw_pane_border(frame, layout.editor, self.focus == Focus::Editor);
+        draw_pane_border(frame, layout.editor, self.focus == Focus::Editor, theme);
         let editor = self.editor_text_area(&layout);
-        let assistant = draw_pane_border(frame, layout.assistant, self.focus == Focus::Assistant);
-        let preview = draw_pane_border(frame, layout.preview, self.focus == Focus::Preview);
+        let assistant = draw_pane_border(
+            frame,
+            layout.assistant,
+            self.focus == Focus::Assistant,
+            theme,
+        );
+        let preview = draw_pane_border(frame, layout.preview, self.focus == Focus::Preview, theme);
 
         let source_state = self.session.editor.disk_state();
         self.draw_editor(frame, editor, &source_state);
@@ -179,6 +186,7 @@ impl App {
     }
 
     fn draw_dialogs(&mut self, frame: &mut Frame, assistant: Rect) {
+        let theme = self.theme();
         // Paint from the bottom of the input router's stack to the dialog that owns input.
         let hover = self.hover;
         let above_conflict = self.quit_dialog.is_some();
@@ -195,11 +203,11 @@ impl App {
 
         if let Some(menu) = &mut self.actions {
             let hover = dialog_layer(frame, hover, !above_actions);
-            menu.draw(frame, hover);
+            menu.draw(frame, hover, theme);
         }
         if let Some(export) = &mut self.export {
             let hover = dialog_layer(frame, hover, !above_export);
-            export.draw(frame, hover);
+            export.draw(frame, hover, theme);
         }
         if self.session.assistant.login_open() {
             let hover = dialog_layer(frame, hover, !above_login);
@@ -209,15 +217,15 @@ impl App {
         }
         if let Some(settings) = &self.settings {
             let hover = dialog_layer(frame, hover, !above_settings);
-            settings.draw(frame, hover);
+            settings.draw(frame, hover, theme);
         }
         if let Some(dialog) = &mut self.project_dialog {
             let hover = dialog_layer(frame, hover, !above_project);
-            dialog.draw(frame, &self.session.preview, hover);
+            dialog.draw(frame, &self.session.preview, hover, theme);
         }
         if let Some(dialog) = &mut self.label_dialog {
             let hover = dialog_layer(frame, hover, !above_label);
-            dialog.draw(frame, hover);
+            dialog.draw(frame, hover, theme);
         }
         if details {
             let hover = dialog_layer(frame, hover, !above_details);
@@ -233,18 +241,20 @@ impl App {
         }
         if let Some(conflict) = &self.save_conflict {
             let hover = dialog_layer(frame, hover, !above_conflict);
-            conflict.draw(frame, hover);
+            conflict.draw(frame, hover, theme);
         }
         if let Some(dialog) = &self.quit_dialog {
             let hover = dialog_layer(frame, hover, true);
-            dialog.draw(frame, hover);
+            dialog.draw(frame, hover, theme);
         }
     }
 
     fn status_bar(&self, layout: &WorkspaceLayout, prefix_armed: bool) -> StatusBar {
+        let theme = self.theme();
         let area = layout.status;
         let prefix = self.prefix.label();
-        let control = |key, label| FooterItem::new(&format!("{prefix} {key}"), label, Some(key));
+        let control =
+            |key, label| FooterItem::new(&format!("{prefix} {key}"), label, Some(key), theme);
         let tree_label = if self.projects_visible {
             "Hide tree"
         } else {
@@ -265,7 +275,7 @@ impl App {
             controls
         } else {
             let controls = vec![
-                FooterItem::new(&prefix, "Prefix", None),
+                FooterItem::new(&prefix, "Prefix", None, theme),
                 control('s', "Settings"),
                 control('?', "Shortcuts"),
             ];
@@ -287,7 +297,7 @@ impl App {
         if prefix_armed
             && !self.overlay_open()
             && !self.session.assistant.login_open()
-            && let Some(label) = prefix_indicator(available)
+            && let Some(label) = prefix_indicator(available, theme)
         {
             let indicator = FooterItem {
                 line: Line::from(label),
@@ -352,16 +362,17 @@ impl App {
     }
 
     fn draw_status_bar(&self, frame: &mut Frame, layout: &WorkspaceLayout) {
+        let theme = self.theme();
         let bar = self.status_bar(layout, self.prefix.armed);
         frame.render_widget(
-            Block::default().style(theme::muted().bg(theme::ELEVATED)),
+            Block::default().style(theme.muted_on(theme.elevated)),
             layout.status,
         );
 
         // Keep actionable errors visible when a review replaces the editor title.
         if self.session.proposal_review.is_some() || self.session.history.view.is_some() {
             frame.render_widget(
-                Paragraph::new(self.session.status.as_str()).style(theme::muted()),
+                Paragraph::new(self.session.status.as_str()).style(theme.muted()),
                 bar.status,
             );
         }
@@ -369,8 +380,8 @@ impl App {
         let hover = self.workspace_hover();
         for (rect, item) in bar.items {
             let actionable = item.action.is_some() && rect.width == item.width();
-            frame.render_widget(Paragraph::new(item.line).style(theme::muted()), rect);
-            hover.when(actionable).paint_shortcut(frame, rect);
+            frame.render_widget(Paragraph::new(item.line).style(theme.muted()), rect);
+            hover.when(actionable).paint_shortcut(frame, rect, theme);
         }
     }
 
@@ -380,6 +391,7 @@ impl App {
         area: Rect,
         source_state: &anyhow::Result<crate::editor::DiskState>,
     ) {
+        let theme = self.theme();
         if self.session.history.view.is_some() {
             self.draw_historical_source(frame, area);
             return;
@@ -387,7 +399,7 @@ impl App {
         if self.session.empty_workspace {
             let prompt = vec![
                 Line::from("Create or import a resume."),
-                theme::shortcuts(&[
+                theme.shortcuts(&[
                     (&format!("{} n", self.prefix.label()), "New"),
                     (&format!("{} i", self.prefix.label()), "Import"),
                 ]),
@@ -395,14 +407,15 @@ impl App {
             ];
             frame.render_widget(
                 Paragraph::new(prompt)
-                    .style(theme::muted())
+                    .style(theme.muted())
                     .wrap(Wrap { trim: false }),
                 area.inner(ratatui::layout::Margin::new(theme::PANEL_PADDING, 1)),
             );
             return;
         }
 
-        if let Some(review) = &self.session.proposal_review {
+        if let Some(review) = &mut self.session.proposal_review {
+            review.apply_theme(theme);
             if self.session.show_proposed {
                 review.draw(frame, area);
             } else {
@@ -410,7 +423,7 @@ impl App {
             }
         } else {
             let focused = self.editor_has_focus();
-            self.session.editor.draw(frame, area, focused);
+            self.session.editor.draw(frame, area, focused, theme);
             if self.diagnostics_current() {
                 let lines: Vec<_> = self
                     .session
@@ -420,7 +433,9 @@ impl App {
                     .flat_map(|diagnostics| &diagnostics.problems)
                     .filter_map(|problem| problem.editor_line())
                     .collect();
-                self.session.editor.draw_problems(frame, area, &lines);
+                self.session
+                    .editor
+                    .draw_problems(frame, area, &lines, theme);
             }
         }
 
@@ -477,18 +492,19 @@ impl App {
                 ..title
             };
             frame.render_widget(
-                Paragraph::new(label).style(theme::pane_title(self.focus == Focus::Editor)),
+                Paragraph::new(label).style(theme.pane_title(self.focus == Focus::Editor)),
                 label_area,
             );
             frame.render_widget(
-                Paragraph::new(self.editor_maximize_hint(area)).style(theme::muted()),
+                Paragraph::new(self.editor_maximize_hint(area)).style(theme.muted()),
                 button,
             );
-            self.workspace_hover().paint_shortcut(frame, button);
+            self.workspace_hover().paint_shortcut(frame, button, theme);
         }
     }
 
     fn editor_maximize_hint(&self, area: Rect) -> Line<'static> {
+        let theme = self.theme();
         if self.session.proposal_review.is_some() {
             return Line::default();
         }
@@ -500,10 +516,10 @@ impl App {
             "Maximize"
         };
         let shortcut = format!("{} u", self.prefix.label());
-        let full = theme::shortcuts(&[(&shortcut, action)]);
+        let full = theme.shortcuts(&[(&shortcut, action)]);
 
         // Keep short operation results readable beside the control in narrow panes.
-        let compact = Line::from(theme::keycap(&shortcut));
+        let compact = Line::from(theme.keycap(&shortcut));
         let available = title.width.saturating_sub(MIN_EDITOR_TITLE_WIDTH) as usize;
         if available >= full.width() {
             full
@@ -526,6 +542,7 @@ impl App {
     }
 
     fn draw_assistant(&mut self, frame: &mut Frame, area: Rect, hover: Hover) {
+        let theme = self.theme();
         let reviewing = self.session.proposal_review.is_some()
             && !self.session.assistant.login_open()
             && !self.session.assistant.permissions_panel_open()
@@ -540,30 +557,30 @@ impl App {
             reviewing,
             can_maximize,
             hover,
+            theme,
         );
 
         if reviewing {
             let actions = [
-                ('a', "Accept", theme::TEAL),
-                ('m', "Modify", theme::ACCENT),
-                ('d', "Discard", theme::ERROR),
+                ('a', "Accept", theme.tertiary),
+                ('m', "Modify", theme.primary),
+                ('d', "Discard", theme.error),
             ];
             for (button, (key, label, color)) in self.review_buttons(area).into_iter().zip(actions)
             {
                 let shortcut = format!("{} {key}", self.prefix.label());
                 let mut text = Line::from(vec![
                     Span::raw(format!(" {label} ")),
-                    theme::keycap(&shortcut),
+                    theme.keycap(&shortcut),
                 ]);
                 if text.width() > usize::from(button.width) {
                     text = Line::from(format!(" {label} "));
                 }
                 frame.render_widget(
-                    Paragraph::new(text)
-                        .style(Style::default().fg(color).bg(theme::SELECTION).bold()),
+                    Paragraph::new(text).style(theme.on(color, theme.selection).bold()),
                     button,
                 );
-                self.workspace_hover().paint(frame, button);
+                self.workspace_hover().paint(frame, button, theme);
             }
         }
     }
@@ -574,6 +591,7 @@ impl App {
         area: Rect,
         source_state: &anyhow::Result<crate::editor::DiskState>,
     ) {
+        let theme = self.theme();
         if area.is_empty() {
             return;
         }
@@ -593,7 +611,7 @@ impl App {
         };
 
         if building {
-            self.active_preview().draw_loading(frame, body);
+            self.active_preview().draw_loading(frame, body, theme);
         } else if self.active_preview().uses_basic_rendering() {
             self.draw_basic_preview(frame, body, self.overlay_open());
         } else if self.overlay_open() {
@@ -604,9 +622,9 @@ impl App {
             } else {
                 self.active_preview()
             };
-            preview.draw_cached(frame, body);
+            preview.draw_cached(frame, body, theme);
         } else {
-            self.active_preview().draw(frame, body);
+            self.active_preview().draw_with_theme(frame, body, theme);
         }
 
         let is_loading = building || self.active_preview().is_preparing();
@@ -663,6 +681,7 @@ impl App {
             compact_title,
             self.focus == Focus::Preview && !self.active_preview().uses_basic_rendering(),
             link_destination.as_deref(),
+            theme,
         );
 
         if self.session.proposal_review.is_some() {
@@ -671,12 +690,12 @@ impl App {
                 (proposed_tab, "[ Proposed ]", proposed),
             ] {
                 let style = if selected {
-                    Style::default().fg(theme::BACKGROUND).bg(theme::LAVENDER)
+                    theme.filled(theme.secondary)
                 } else {
-                    theme::muted()
+                    theme.muted()
                 };
                 frame.render_widget(Paragraph::new(text).style(style), tab);
-                self.workspace_hover().paint(frame, tab);
+                self.workspace_hover().paint(frame, tab, theme);
             }
         }
     }
@@ -750,6 +769,7 @@ impl App {
         area: Rect,
         diagnostics: &crate::build_diagnostics::BuildDiagnostics,
     ) {
+        let theme = self.theme();
         let current = self.diagnostics_current();
         let problem = diagnostics.selected();
         let version = if diagnostics.proposed {
@@ -780,11 +800,11 @@ impl App {
             ..area
         };
         let block =
-            Block::default().title(Line::from(title).style(Style::default().fg(theme::ERROR)));
+            Block::default().title(Line::from(title).style(theme.on(theme.error, theme.elevated)));
         frame.render_widget(
             Paragraph::new(body)
                 .block(block)
-                .style(theme::text().bg(theme::ELEVATED))
+                .style(theme.text().bg(theme.elevated))
                 .wrap(Wrap { trim: false }),
             body_area,
         );
@@ -795,13 +815,13 @@ impl App {
                     && problem.editor_line().is_some()
                     && self.session.proposal_review.is_none(),
             )
-            .paint(frame, body_area);
+            .paint(frame, body_area, theme);
         for (rect, _, label) in actions {
             frame.render_widget(
-                Paragraph::new(label).style(theme::muted().bg(theme::ELEVATED)),
+                Paragraph::new(label).style(theme.muted_on(theme.elevated)),
                 rect,
             );
-            hover.paint(frame, rect);
+            hover.paint(frame, rect, theme);
         }
     }
 }
@@ -832,11 +852,12 @@ fn draw_preview_title(
     compact_title: String,
     focused: bool,
     link_destination: Option<&str>,
+    theme: &theme::Theme,
 ) {
     let mut title_area = area;
     if focused {
-        let full_hint = theme::shortcuts(&[("Ctrl+wheel / +/-", "zoom"), ("0", "fit")]);
-        let compact_hint = theme::shortcuts(&[("+/-", "zoom"), ("0", "fit")]);
+        let full_hint = theme.shortcuts(&[("Ctrl+wheel / +/-", "zoom"), ("0", "fit")]);
+        let compact_hint = theme.shortcuts(&[("+/-", "zoom"), ("0", "fit")]);
         let hint = if Line::from(title.as_str()).width() + full_hint.width() + 2
             <= usize::from(area.width)
         {
@@ -844,7 +865,7 @@ fn draw_preview_title(
         } else if compact_hint.width() + 2 <= usize::from(area.width) {
             compact_hint
         } else {
-            theme::shortcuts(&[("0", "fit")])
+            theme.shortcuts(&[("0", "fit")])
         };
 
         // Reserve room for the controls; a split layout can give the PDF a narrow pane
@@ -854,13 +875,16 @@ fn draw_preview_title(
                 .spacing(2)
                 .areas(area);
         title_area = label;
-        frame.render_widget(Paragraph::new(hint).style(theme::muted()), controls);
+        frame.render_widget(Paragraph::new(hint).style(theme.muted()), controls);
     }
 
     // Keep the link destination in the heading, outside the terminal image.
     if let Some(destination) = link_destination {
         let label = crate::projects::sidebar_text(destination, title_area.width);
-        frame.render_widget(Paragraph::new(label).style(pdf_link_style()), title_area);
+        frame.render_widget(
+            Paragraph::new(label).style(pdf_link_style(theme)),
+            title_area,
+        );
         return;
     }
 
@@ -870,13 +894,13 @@ fn draw_preview_title(
         compact_title
     };
     frame.render_widget(
-        Paragraph::new(title).style(theme::pane_title(focused)),
+        Paragraph::new(title).style(theme.pane_title(focused)),
         title_area,
     );
 }
 
-pub(super) fn pdf_link_style() -> Style {
-    theme::text().fg(theme::ACCENT).underlined()
+pub(super) fn pdf_link_style(theme: &theme::Theme) -> Style {
+    theme.on(theme.primary, theme.background).underlined()
 }
 
 pub(super) fn below_header(area: Rect, height: u16) -> Rect {
@@ -905,11 +929,11 @@ pub(super) fn pane_content(area: Rect) -> Rect {
     Block::bordered().inner(area)
 }
 
-fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool) -> Rect {
+fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool, theme: &theme::Theme) -> Rect {
     let color = if focused {
-        theme::ACCENT
+        theme.primary
     } else {
-        theme::DIVIDER
+        theme.divider
     };
     frame.render_widget(
         Block::default()
@@ -922,11 +946,11 @@ fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool) -> Rect {
 
 const FOOTER_GAP: u16 = 2;
 
-fn prefix_indicator(available: u16) -> Option<Span<'static>> {
+fn prefix_indicator(available: u16, theme: &theme::Theme) -> Option<Span<'static>> {
     const LABEL: &str = "PREFIX";
 
-    let highlight = theme::text().fg(theme::BACKGROUND).bg(theme::ACCENT).bold();
-    let padded = theme::keycap(LABEL).style(highlight);
+    let highlight = theme.filled(theme.primary).bold();
+    let padded = theme.keycap(LABEL).style(highlight);
     let available = usize::from(available);
 
     // Preserve the existing controls at widths that leave little room for the indicator.
@@ -945,9 +969,9 @@ struct FooterItem {
 }
 
 impl FooterItem {
-    fn new(key: &str, label: &str, action: Option<char>) -> Self {
+    fn new(key: &str, label: &str, action: Option<char>, theme: &theme::Theme) -> Self {
         Self {
-            line: theme::shortcuts(&[(key, label)]),
+            line: theme.shortcuts(&[(key, label)]),
             action,
         }
     }

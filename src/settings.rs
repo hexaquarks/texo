@@ -4,11 +4,14 @@ use ratatui::{
     Frame,
     crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     layout::{Alignment, Margin, Position, Rect},
-    style::Modifier,
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    style::{Modifier, Style},
+    text::Line,
+    widgets::{
+        Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+    },
 };
 use ratatui_textarea::TextArea;
-use texo::theme;
+use texo::theme::{Theme, ThemeName};
 
 use crate::{
     config::{EditingMode, EditorPreferences},
@@ -17,25 +20,30 @@ use crate::{
 };
 
 const DIALOG_WIDTH: u16 = 76;
-const DIALOG_HEIGHT: u16 = 20;
-const PAGE_ROWS: u16 = 16;
+const DIALOG_HEIGHT: u16 = 23;
+const PAGE_ROWS: u16 = 19;
 const EDITOR_HEADING_ROW: u16 = 0;
 const MODE_ROW: u16 = 1;
 const WRAP_ROW: u16 = 2;
-const WORKSPACE_HEADING_ROW: u16 = 4;
-const WORKSPACE_ROW: u16 = 5;
-const ADVANCED_HEADING_ROW: u16 = 7;
-const PREFIX_ROW: u16 = 8;
-const CONFIG_PATH_ROW: u16 = 9;
-const CONFIG_BUTTONS_ROW: u16 = 10;
-const MESSAGE_ROW: u16 = 11;
-const ACTIONS_ROW: u16 = 13;
-const HELP_ROW: u16 = 15;
+const APPEARANCE_HEADING_ROW: u16 = 4;
+const THEME_ROW: u16 = 5;
+const BUTTON_WIDTH: u16 = 22;
+const BUTTON_GAP: u16 = 2;
+const LABEL_COLUMN_MIN_WIDTH: u16 = 12;
+const WORKSPACE_HEADING_ROW: u16 = 7;
+const WORKSPACE_ROW: u16 = 8;
+const ADVANCED_HEADING_ROW: u16 = 10;
+const PREFIX_ROW: u16 = 11;
+const CONFIG_PATH_ROW: u16 = 12;
+const CONFIG_BUTTONS_ROW: u16 = 13;
+const ACTIONS_ROW: u16 = 15;
+const MESSAGE_ROW: u16 = 17;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsControl {
     Mode,
     Wrap,
+    Theme,
     ChangeFolder,
     OpenConfig,
     ReloadConfig,
@@ -43,9 +51,10 @@ pub enum SettingsControl {
     Apply,
 }
 
-const CONTROLS: [SettingsControl; 7] = [
+const CONTROLS: [SettingsControl; 8] = [
     SettingsControl::Mode,
     SettingsControl::Wrap,
+    SettingsControl::Theme,
     SettingsControl::ChangeFolder,
     SettingsControl::OpenConfig,
     SettingsControl::ReloadConfig,
@@ -76,7 +85,10 @@ const FOLDER_CONTROLS: [FolderControl; 3] = [
     FolderControl::Cancel,
     FolderControl::Continue,
 ];
-const STANDARD_CHOICE_WIDTH: u16 = 11;
+const MODE_CHOICES: [(&str, EditingMode); 2] = [
+    ("Standard", EditingMode::Standard),
+    ("Vim", EditingMode::Vim),
+];
 
 pub struct FolderConfirmation {
     pub destination: PathBuf,
@@ -92,6 +104,10 @@ pub struct SettingsDialog {
     pub prefix_label: String,
     pub editor_preferences: EditorPreferences,
     pub original_preferences: EditorPreferences,
+    pub theme: ThemeName,
+    pub original_theme: ThemeName,
+    theme_highlight: Option<usize>,
+    theme_scroll: usize,
     pub folder_open: bool,
     pub confirmation: Option<FolderConfirmation>,
     pub reload_folder: bool,
@@ -103,10 +119,7 @@ pub struct SettingsDialog {
 
 impl SettingsDialog {
     pub fn new(root: &Path, config_path: &Path, prefix_label: String) -> Self {
-        let mut input = TextArea::new(vec![crate::workspace::display_path(root)]);
-        input.set_style(theme::dialog());
-        input.set_cursor_line_style(theme::dialog());
-        input.set_selection_style(theme::dialog().bg(theme::SELECTION));
+        let input = TextArea::new(vec![crate::workspace::display_path(root)]);
         Self {
             input,
             error: String::new(),
@@ -115,6 +128,10 @@ impl SettingsDialog {
             prefix_label,
             editor_preferences: EditorPreferences::default(),
             original_preferences: EditorPreferences::default(),
+            theme: ThemeName::default(),
+            original_theme: ThemeName::default(),
+            theme_highlight: None,
+            theme_scroll: 0,
             folder_open: false,
             confirmation: None,
             reload_folder: false,
@@ -130,7 +147,7 @@ impl SettingsDialog {
     }
 
     pub fn has_staged_preferences(&self) -> bool {
-        self.editor_preferences != self.original_preferences
+        self.editor_preferences != self.original_preferences || self.theme != self.original_theme
     }
 
     pub fn toggle_mode(&mut self) {
@@ -172,13 +189,16 @@ impl SettingsDialog {
     }
 
     fn inner(screen: Rect) -> Rect {
-        Self::area(screen).inner(Margin::new(2, 2))
+        let area = Self::area(screen);
+        let vertical_padding = if area.height < DIALOG_HEIGHT { 1 } else { 2 };
+        area.inner(Margin::new(2, vertical_padding))
     }
 
     fn control_row(control: SettingsControl) -> u16 {
         match control {
             SettingsControl::Mode => MODE_ROW,
             SettingsControl::Wrap => WRAP_ROW,
+            SettingsControl::Theme => THEME_ROW,
             SettingsControl::ChangeFolder => WORKSPACE_ROW,
             SettingsControl::OpenConfig | SettingsControl::ReloadConfig => CONFIG_BUTTONS_ROW,
             SettingsControl::Cancel | SettingsControl::Apply => ACTIONS_ROW,
@@ -196,8 +216,12 @@ impl SettingsDialog {
         } else {
             Self::control_row(self.focus)
         };
-        let scroll = focus_row
-            .saturating_add(2)
+        let visible_end = if focus_row == ACTIONS_ROW && inner.height >= PAGE_ROWS - ACTIONS_ROW {
+            PAGE_ROWS
+        } else {
+            focus_row.saturating_add(2)
+        };
+        let scroll = visible_end
             .saturating_sub(inner.height)
             .min(PAGE_ROWS.saturating_sub(inner.height));
         if row < scroll {
@@ -212,18 +236,29 @@ impl SettingsDialog {
         .intersection(inner)
     }
 
+    fn button_columns(row: Rect) -> [Rect; 2] {
+        let available = row
+            .width
+            .saturating_sub(LABEL_COLUMN_MIN_WIDTH + BUTTON_GAP);
+        let width = (available / 2).min(BUTTON_WIDTH);
+        let right = row.right() - width;
+        let left = right.saturating_sub(width + BUTTON_GAP).max(row.x);
+
+        [
+            Rect::new(left, row.y, width, row.height),
+            Rect::new(right, row.y, width, row.height),
+        ]
+    }
+
     fn control_area(&self, screen: Rect, control: SettingsControl) -> Rect {
         let row = self.row(screen, Self::control_row(control), 1);
-        let (offset, width) = match control {
-            SettingsControl::Mode => (row.width.saturating_sub(18), 18),
-            SettingsControl::Wrap => (row.width.saturating_sub(13), 13),
-            SettingsControl::ChangeFolder => (row.width.saturating_sub(11), 11),
-            SettingsControl::OpenConfig => (0, 15),
-            SettingsControl::ReloadConfig => (17, 17),
-            SettingsControl::Cancel => (row.width.saturating_sub(28), 10),
-            SettingsControl::Apply => (row.width.saturating_sub(16), 16),
-        };
-        Rect::new(row.x.saturating_add(offset), row.y, width, row.height).intersection(row)
+        let [left, right] = Self::button_columns(row);
+
+        match control {
+            SettingsControl::Mode => left.union(right),
+            SettingsControl::OpenConfig | SettingsControl::Cancel => left,
+            _ => right,
+        }
     }
 
     fn activate(&mut self, control: SettingsControl) -> Option<SettingsAction> {
@@ -231,6 +266,10 @@ impl SettingsDialog {
             SettingsControl::Mode => self.toggle_mode(),
             SettingsControl::Wrap => {
                 self.editor_preferences.soft_wrap = !self.editor_preferences.soft_wrap
+            }
+            SettingsControl::Theme => {
+                self.theme_highlight = ThemeName::ALL.iter().position(|&name| name == self.theme);
+                self.theme_scroll = 0;
             }
             SettingsControl::ChangeFolder => return Some(SettingsAction::ChangeFolder),
             SettingsControl::OpenConfig => return Some(SettingsAction::OpenConfig),
@@ -255,12 +294,14 @@ impl SettingsDialog {
 
         self.focus = match (self.focus, direction) {
             (Mode, 'j') => Wrap,
-            (Wrap, 'j') => ChangeFolder,
+            (Wrap, 'j') => Theme,
+            (Theme, 'j') => ChangeFolder,
             (ChangeFolder, 'j') => OpenConfig,
             (OpenConfig, 'j') => Cancel,
             (ReloadConfig, 'j') => Apply,
             (Wrap, 'k') => Mode,
-            (ChangeFolder, 'k') => Wrap,
+            (Theme, 'k') => Wrap,
+            (ChangeFolder, 'k') => Theme,
             (OpenConfig | ReloadConfig, 'k') => ChangeFolder,
             (Cancel, 'k') => OpenConfig,
             (Apply, 'k') => ReloadConfig,
@@ -276,6 +317,11 @@ impl SettingsDialog {
         if self.folder_open {
             return self.handle_folder_event(event, screen);
         }
+        if let Some(highlight) = self.theme_highlight {
+            self.handle_theme_menu(event, screen, highlight);
+            return None;
+        }
+
         match event {
             Event::Key(key) if key.modifiers.contains(KeyModifiers::CONTROL) => match key.code {
                 KeyCode::Char('o') => return Some(SettingsAction::OpenConfig),
@@ -308,16 +354,21 @@ impl SettingsDialog {
                 for control in CONTROLS {
                     let area = self.control_area(screen, control);
                     if area.contains(position) {
-                        self.focus = control;
                         if control == SettingsControl::Mode {
-                            self.editor_preferences.mode =
-                                if mouse.column < area.x + STANDARD_CHOICE_WIDTH {
-                                    EditingMode::Standard
-                                } else {
-                                    EditingMode::Vim
-                                };
+                            let row = self.row(screen, MODE_ROW, 1);
+                            for (button, (_, mode)) in
+                                Self::button_columns(row).into_iter().zip(MODE_CHOICES)
+                            {
+                                if button.contains(position) {
+                                    self.focus = control;
+                                    self.editor_preferences.mode = mode;
+                                    break;
+                                }
+                            }
                             return None;
                         }
+
+                        self.focus = control;
                         return self.activate(control);
                     }
                 }
@@ -325,6 +376,92 @@ impl SettingsDialog {
             _ => {}
         }
         None
+    }
+
+    fn theme_menu(&self, screen: Rect, highlight: usize) -> (Rect, usize) {
+        let anchor = self.control_area(screen, SettingsControl::Theme);
+        let inner = Self::inner(screen);
+        if anchor.is_empty() {
+            return (Rect::default(), highlight);
+        }
+
+        let actions = self.row(screen, ACTIONS_ROW, 1);
+        let menu_bottom = if actions.is_empty() {
+            inner.bottom()
+        } else {
+            actions.top()
+        };
+        let last_row = anchor.bottom();
+        let below = menu_bottom.saturating_sub(last_row);
+        let above = anchor.y.saturating_sub(inner.y);
+        let options = ThemeName::ALL.len() as u16;
+        let open_down = below >= options || below >= above;
+        let height = if open_down { below } else { above }.min(options);
+        let y = if open_down {
+            last_row
+        } else {
+            anchor.y - height
+        };
+        let height_in_rows = usize::from(height);
+        let first_with_highlight = highlight.saturating_add(1).saturating_sub(height_in_rows);
+        let first = self
+            .theme_scroll
+            .min(highlight)
+            .max(first_with_highlight)
+            .min(ThemeName::ALL.len() - height_in_rows);
+
+        (Rect::new(anchor.x, y, anchor.width, height), first)
+    }
+
+    fn handle_theme_menu(&mut self, event: Event, screen: Rect, highlight: usize) {
+        let (area, first) = self.theme_menu(screen, highlight);
+        self.theme_scroll = first;
+        let last = ThemeName::ALL.len() - 1;
+        match event {
+            Event::Key(key) if key.modifiers.is_empty() => match key.code {
+                KeyCode::Esc | KeyCode::Tab => self.theme_highlight = None,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.theme_highlight = Some(highlight.saturating_sub(1));
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.theme_highlight = Some((highlight + 1).min(last));
+                }
+                KeyCode::Home => self.theme_highlight = Some(0),
+                KeyCode::End => self.theme_highlight = Some(last),
+                KeyCode::Enter | KeyCode::Char(' ') => self.select_theme(highlight),
+                _ => {}
+            },
+            Event::Key(key) if key.code == KeyCode::BackTab => self.theme_highlight = None,
+            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                if area.contains(Position::new(mouse.column, mouse.row)) {
+                    self.select_theme(first + usize::from(mouse.row - area.y));
+                } else {
+                    self.theme_highlight = None;
+                }
+            }
+            Event::Mouse(mouse)
+                if area.contains(Position::new(mouse.column, mouse.row))
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                    ) =>
+            {
+                let visible = usize::from(area.height);
+                self.theme_scroll = match mouse.kind {
+                    MouseEventKind::ScrollUp => first.saturating_sub(1),
+                    _ => (first + 1).min(ThemeName::ALL.len() - visible),
+                };
+                self.theme_highlight =
+                    Some(highlight.clamp(self.theme_scroll, self.theme_scroll + visible - 1));
+            }
+            _ => {}
+        }
+    }
+
+    fn select_theme(&mut self, index: usize) {
+        self.theme = ThemeName::ALL[index];
+        self.theme_highlight = None;
+        self.error.clear();
     }
 
     fn folder_action(&self) -> &str {
@@ -458,9 +595,9 @@ impl SettingsDialog {
         }
     }
 
-    pub fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover) {
+    pub fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover, theme: &Theme) {
         if self.folder_open {
-            self.draw_folder(frame, hover);
+            self.draw_folder(frame, hover, theme);
             return;
         }
 
@@ -469,55 +606,64 @@ impl SettingsDialog {
         frame.render_widget(Clear, area);
         frame.render_widget(
             Block::default()
-                .title(" Settings ")
+                .title(Line::styled(" Settings ", theme.dialog_title()))
                 .borders(Borders::ALL)
-                .border_style(theme::dialog_title())
-                .style(theme::dialog()),
+                .border_style(Style::new().fg(theme.primary))
+                .style(theme.dialog()),
             area,
         );
 
         for (row, title) in [
             (EDITOR_HEADING_ROW, "EDITOR"),
+            (APPEARANCE_HEADING_ROW, "APPEARANCE"),
             (WORKSPACE_HEADING_ROW, "WORKSPACE"),
             (ADVANCED_HEADING_ROW, "ADVANCED"),
         ] {
             frame.render_widget(
-                Paragraph::new(title).style(theme::muted()),
+                Paragraph::new(title).style(theme.muted()),
                 self.row(screen, row, 1),
             );
         }
         for (row, text) in [
             (MODE_ROW, "Input mode"),
             (WRAP_ROW, "Soft wrap"),
+            (THEME_ROW, "Theme"),
             (PREFIX_ROW, "Prefix key"),
         ] {
             frame.render_widget(Paragraph::new(text), self.row(screen, row, 1));
         }
 
         let folder_row = self.row(screen, WORKSPACE_ROW, 1);
-        let folder_text = crate::projects::sidebar_text(
-            &crate::workspace::display_path(&self.root),
-            folder_row.width.saturating_sub(12),
-        );
+        let change_folder = self.control_area(screen, SettingsControl::ChangeFolder);
+        let path_width = folder_row
+            .width
+            .saturating_sub(change_folder.width + BUTTON_GAP);
+        let folder_text =
+            crate::projects::sidebar_text(&crate::workspace::display_path(&self.root), path_width);
         frame.render_widget(Paragraph::new(folder_text), folder_row);
         frame.render_widget(
             Paragraph::new(format!("{} in config file", self.prefix_label))
                 .alignment(Alignment::Right)
-                .style(theme::muted()),
+                .style(theme.muted()),
             self.row(screen, PREFIX_ROW, 1),
         );
         frame.render_widget(
-            Paragraph::new(crate::workspace::display_path(&self.config_path)).style(theme::muted()),
+            Paragraph::new(crate::workspace::display_path(&self.config_path)).style(theme.muted()),
             self.row(screen, CONFIG_PATH_ROW, 1),
         );
 
+        let control_hover = hover.when(self.theme_highlight.is_none());
+        let theme_width = self.control_area(screen, SettingsControl::Theme).width;
+        let theme_name =
+            crate::projects::sidebar_text(self.theme.label(), theme_width.saturating_sub(2));
+        let theme_label = format!("{theme_name} ▾");
         for control in CONTROLS {
-            if control == SettingsControl::Mode {
-                self.draw_mode(frame, hover);
-                continue;
-            }
             let label = match control {
-                SettingsControl::Mode => unreachable!(),
+                SettingsControl::Mode => {
+                    self.draw_mode(frame, control_hover, theme);
+                    continue;
+                }
+                SettingsControl::Cancel | SettingsControl::Apply => continue,
                 SettingsControl::Wrap => {
                     if self.editor_preferences.soft_wrap {
                         "[x] Enabled"
@@ -525,16 +671,15 @@ impl SettingsDialog {
                         "[ ] Disabled"
                     }
                 }
+                SettingsControl::Theme => &theme_label,
                 SettingsControl::ChangeFolder => "Change…",
                 SettingsControl::OpenConfig => "Open config",
                 SettingsControl::ReloadConfig => "Reload config",
-                SettingsControl::Cancel => "Cancel",
-                SettingsControl::Apply => "Apply changes",
             };
             let style = if self.focus == control {
-                theme::dialog().fg(theme::BACKGROUND).bg(theme::ACCENT)
+                focused_control(theme)
             } else {
-                theme::dialog().bg(theme::SELECTION)
+                theme.dialog().bg(theme.dialog_control_surface())
             };
             let area = self.control_area(screen, control);
             frame.render_widget(
@@ -543,10 +688,21 @@ impl SettingsDialog {
                     .style(style),
                 area,
             );
-            hover.paint(frame, area);
+            control_hover.paint(frame, area, theme);
         }
 
-        let notice = if self.has_staged_preferences() {
+        let footer = Self::button_columns(self.row(screen, ACTIONS_ROW, 1));
+        let focus = match self.focus {
+            SettingsControl::Cancel => ButtonFocus::Cancel,
+            SettingsControl::Apply => ButtonFocus::Action,
+            _ => ButtonFocus::Field,
+        };
+        buttons(frame, footer, "Apply changes", focus, false, theme);
+        control_hover.paint_each(frame, footer, theme);
+
+        let notice = if self.theme != self.original_theme {
+            "Theme preview"
+        } else if self.has_staged_preferences() {
             "Preference changes are not applied yet."
         } else {
             &self.notice
@@ -556,49 +712,91 @@ impl SettingsDialog {
         } else {
             &self.error
         };
+        let message_style = if self.error.is_empty() {
+            theme.dialog()
+        } else {
+            theme.on(theme.error, theme.elevated).bold()
+        };
         frame.render_widget(
             Paragraph::new(message)
                 .wrap(Wrap { trim: false })
-                .style(theme::dialog().fg(if self.error.is_empty() {
-                    theme::GREEN
-                } else {
-                    theme::ERROR
-                })),
+                .style(message_style),
             self.row(screen, MESSAGE_ROW, 2),
         );
-        frame.render_widget(
-            Paragraph::new("h/j/k/l or Tab move   Space toggle   Esc cancel").style(theme::muted()),
-            self.row(screen, HELP_ROW, 1),
-        );
+
+        if let Some(highlight) = self.theme_highlight {
+            self.draw_theme_menu(frame, hover, theme, highlight);
+        }
     }
 
-    fn draw_mode(&self, frame: &mut Frame, hover: crate::hover::Hover) {
-        let area = self.control_area(frame.area(), SettingsControl::Mode);
-        for (offset, width, label, mode) in [
-            (0, STANDARD_CHOICE_WIDTH, "Standard", EditingMode::Standard),
-            (STANDARD_CHOICE_WIDTH, 7, "Vim", EditingMode::Vim),
-        ] {
-            let choice = Rect::new(area.x.saturating_add(offset), area.y, width, area.height)
-                .intersection(area);
-            let mut style = if self.editor_preferences.mode == mode {
-                theme::dialog().fg(theme::BACKGROUND).bg(theme::ACCENT)
+    fn draw_theme_menu(
+        &self,
+        frame: &mut Frame,
+        hover: crate::hover::Hover,
+        theme: &Theme,
+        highlight: usize,
+    ) {
+        let (area, first) = self.theme_menu(frame.area(), highlight);
+        frame.render_widget(Clear, area);
+
+        let visible = usize::from(area.height);
+        let scrollable = visible < ThemeName::ALL.len() && area.width >= BUTTON_WIDTH;
+        let surface = theme.dialog_control_surface();
+
+        for (offset, &name) in ThemeName::ALL.iter().skip(first).take(visible).enumerate() {
+            let row = Rect::new(area.x, area.y + offset as u16, area.width, 1);
+            let marker = if name == self.theme { "›" } else { " " };
+            let style = if first + offset == highlight {
+                focused_control(theme)
             } else {
-                theme::dialog().bg(theme::SELECTION)
+                theme.on(theme.foreground, surface)
             };
-            if self.focus == SettingsControl::Mode && self.editor_preferences.mode == mode {
-                style = style.add_modifier(Modifier::UNDERLINED);
-            }
+
+            frame.render_widget(
+                Paragraph::new(format!(" {marker} {}", name.label())).style(style),
+                row,
+            );
+            hover
+                .when(first + offset != highlight)
+                .paint(frame, row, theme);
+        }
+
+        if scrollable {
+            let track = Rect::new(area.right() - 1, area.y, 1, area.height);
+            let thumb = theme.on(theme.foreground, surface);
+            let mut state = ScrollbarState::new(ThemeName::ALL.len() - visible + 1).position(first);
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight).style(thumb),
+                track,
+                &mut state,
+            );
+        }
+    }
+
+    fn draw_mode(&self, frame: &mut Frame, hover: crate::hover::Hover, theme: &Theme) {
+        let row = self.row(frame.area(), MODE_ROW, 1);
+        for (choice, (label, mode)) in Self::button_columns(row).into_iter().zip(MODE_CHOICES) {
+            let selected = self.editor_preferences.mode == mode;
+            let style = if selected && self.focus == SettingsControl::Mode {
+                focused_control(theme)
+            } else if selected {
+                theme
+                    .on(theme.primary, theme.dialog_control_surface())
+                    .bold()
+            } else {
+                theme.dialog().bg(theme.dialog_control_surface())
+            };
             frame.render_widget(
                 Paragraph::new(label)
                     .alignment(Alignment::Center)
                     .style(style),
                 choice,
             );
-            hover.paint(frame, choice);
+            hover.paint(frame, choice, theme);
         }
     }
 
-    fn draw_folder(&self, frame: &mut Frame, hover: crate::hover::Hover) {
+    fn draw_folder(&self, frame: &mut Frame, hover: crate::hover::Hover, theme: &Theme) {
         let layout = self.folder_layout(frame.area());
         self.completion.draw_form(
             frame,
@@ -606,9 +804,10 @@ impl SettingsDialog {
             "Switch resume folder",
             self.folder_focus == FolderControl::Destination,
             hover,
+            theme,
         );
         frame.render_widget(
-            Paragraph::new("Choose another resume folder.").style(theme::muted()),
+            Paragraph::new("Choose another resume folder.").style(theme.muted()),
             layout.row(0, 1),
         );
         frame.render_widget(
@@ -624,6 +823,8 @@ impl SettingsDialog {
             layout.row(3, 3),
             &self.input,
             self.folder_focus == FolderControl::Destination,
+            hover.contains(layout.row(3, 3)),
+            theme,
         );
         let message = match &self.confirmation {
             Some(confirmation) if !confirmation.losses.is_empty() => {
@@ -635,13 +836,13 @@ impl SettingsDialog {
         frame.render_widget(
             Paragraph::new(message)
                 .wrap(Wrap { trim: false })
-                .style(theme::muted()),
+                .style(theme.muted()),
             layout.row(7, 3),
         );
         frame.render_widget(
             Paragraph::new(self.error.as_str())
                 .wrap(Wrap { trim: false })
-                .style(theme::dialog().fg(theme::ERROR)),
+                .style(theme.on(theme.error, theme.elevated)),
             layout.row(10, 2),
         );
         let focus = match self.folder_focus {
@@ -657,8 +858,193 @@ impl SettingsDialog {
             self.confirmation
                 .as_ref()
                 .is_some_and(|confirmation| !confirmation.losses.is_empty()),
+            theme,
         );
-        hover.paint(frame, layout.row(3, 3));
-        hover.paint_each(frame, layout.buttons);
+        hover.paint_each(frame, layout.buttons, theme);
+    }
+}
+
+fn focused_control(theme: &Theme) -> Style {
+    let fill = theme.filled(theme.primary);
+    if fill.add_modifier.contains(Modifier::REVERSED) {
+        fill.bg(theme.selection)
+    } else {
+        fill.bold()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hover::Hover;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn settings_footer_emphasizes_apply_and_pads_the_message_below() -> anyhow::Result<()> {
+        let mut dialog = SettingsDialog::new(
+            Path::new("/resumes"),
+            Path::new("config.toml"),
+            "Ctrl-x".into(),
+        );
+        dialog.editor_preferences.soft_wrap = !dialog.original_preferences.soft_wrap;
+        let theme = &texo::theme::TEXO;
+
+        for (width, height) in [(120, 28), (72, 21)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height))?;
+            let screen = terminal.backend().buffer().area;
+            let cancel = dialog.control_area(screen, SettingsControl::Cancel);
+            let apply = dialog.control_area(screen, SettingsControl::Apply);
+            terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+            let buffer = terminal.backend().buffer();
+
+            assert_eq!(buffer[(apply.x, apply.y)].bg, theme.primary);
+            assert_eq!(buffer[(cancel.x, cancel.y)].bg, theme.selection);
+
+            let message_x = SettingsDialog::inner(screen).x;
+            assert_eq!(buffer[(message_x, apply.y + 1)].symbol(), " ");
+            assert_eq!(buffer[(message_x, apply.y + 2)].symbol(), "P");
+            assert!(!terminal.backend().to_string().contains("h/j/k/l or Tab"));
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn settings_buttons_align_and_share_a_width() {
+        let dialog = SettingsDialog::new(
+            Path::new("/resumes"),
+            Path::new("config.toml"),
+            "Ctrl-x".into(),
+        );
+
+        for width in [120, 72, 50] {
+            let screen = Rect::new(0, 0, width, 25);
+            let bounds = |control| dialog.control_area(screen, control);
+            let theme = bounds(SettingsControl::Theme);
+
+            let mode_row = dialog.row(screen, MODE_ROW, 1);
+            let [standard, vim] = SettingsDialog::button_columns(mode_row);
+            assert_eq!(standard.width, theme.width, "{width} columns");
+            assert_eq!(
+                (vim.x, vim.width),
+                (theme.x, theme.width),
+                "{width} columns"
+            );
+            assert!(standard.right() < vim.x, "{width} columns");
+
+            for (first, second) in [
+                (SettingsControl::OpenConfig, SettingsControl::ReloadConfig),
+                (SettingsControl::Cancel, SettingsControl::Apply),
+            ] {
+                let left = bounds(first);
+                let right = bounds(second);
+                assert_eq!(left.width, theme.width, "{width} columns");
+                assert_eq!(right.width, theme.width, "{width} columns");
+                assert_eq!(right.x, theme.x, "{width} columns");
+                assert!(left.right() < right.x, "{width} columns");
+            }
+
+            for control in [SettingsControl::Wrap, SettingsControl::ChangeFolder] {
+                let button = bounds(control);
+                assert_eq!(
+                    (button.x, button.width),
+                    (theme.x, theme.width),
+                    "{width} columns"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clicking_the_gap_between_mode_buttons_does_not_change_focus_or_mode() {
+        let mut dialog = SettingsDialog::new(
+            Path::new("/resumes"),
+            Path::new("config.toml"),
+            "Ctrl-x".into(),
+        );
+        dialog.focus = SettingsControl::Wrap;
+
+        let screen = Rect::new(0, 0, 72, 21);
+        let row = dialog.row(screen, MODE_ROW, 1);
+        let [standard, vim] = SettingsDialog::button_columns(row);
+        let click = |column| {
+            Event::Mouse(ratatui::crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row: row.y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+
+        dialog.handle_event(click(standard.right()), screen);
+        assert!(dialog.focus == SettingsControl::Wrap);
+        assert!(dialog.editor_preferences.mode == EditingMode::Standard);
+
+        dialog.handle_event(click(vim.x), screen);
+        assert!(dialog.focus == SettingsControl::Mode);
+        assert!(dialog.editor_preferences.mode == EditingMode::Vim);
+    }
+
+    #[test]
+    fn keyboard_focus_and_the_theme_highlight_are_visible_without_underlining() -> anyhow::Result<()>
+    {
+        let mut terminal = Terminal::new(TestBackend::new(80, 28))?;
+        let screen = terminal.backend().buffer().area;
+
+        for name in ThemeName::ALL {
+            let theme = name.palette();
+            let mut dialog = SettingsDialog::new(
+                Path::new("/resumes"),
+                Path::new("config.toml"),
+                "Ctrl-x".into(),
+            );
+            dialog.theme = name;
+
+            for control in [SettingsControl::Mode, SettingsControl::Theme] {
+                dialog.focus = SettingsControl::Wrap;
+                terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+                let area = dialog.control_area(screen, control);
+                let sample = Position::new(area.x + 4, area.y);
+                let resting = terminal.backend().buffer()[sample].clone();
+
+                dialog.focus = control;
+                terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+                let buffer = terminal.backend().buffer();
+                assert_ne!(buffer[sample], resting, "{name:?} focus");
+                assert!(
+                    buffer
+                        .content()
+                        .iter()
+                        .all(|cell| !cell.modifier.contains(Modifier::UNDERLINED)),
+                    "{name:?} settings focus"
+                );
+            }
+
+            dialog.activate(SettingsControl::Theme);
+            terminal.draw(|frame| dialog.draw(frame, Hover::default(), theme))?;
+            let buffer = terminal.backend().buffer();
+            let highlight = dialog.theme_highlight.expect("theme picker is open");
+            let (menu, first) = dialog.theme_menu(screen, highlight);
+            let highlight_row = menu.y + (highlight - first) as u16;
+            let other_row = if highlight_row == menu.y {
+                menu.y + 1
+            } else {
+                menu.y
+            };
+            assert_ne!(
+                buffer[(menu.x, highlight_row)].style(),
+                buffer[(menu.x, other_row)].style(),
+                "{name:?} theme picker highlight"
+            );
+            assert!(
+                buffer
+                    .content()
+                    .iter()
+                    .all(|cell| !cell.modifier.contains(Modifier::UNDERLINED)),
+                "{name:?} theme picker highlight"
+            );
+        }
+
+        Ok(())
     }
 }

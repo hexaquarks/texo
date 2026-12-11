@@ -4,10 +4,8 @@ use anyhow::{Context, Result, ensure};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::Style,
     widgets::Paragraph,
 };
-use texo::theme;
 
 use super::App;
 
@@ -91,6 +89,7 @@ impl App {
     }
 
     pub(super) fn draw_basic_preview(&mut self, frame: &mut Frame, area: Rect, cached: bool) {
+        let theme = self.theme();
         let [button, body] = basic_preview_areas(area);
         let available = self.external_pdf_path().is_ok();
         let label = format!("{} o  Open PDF", self.prefix.label());
@@ -102,18 +101,20 @@ impl App {
             "Open"
         };
         let style = if available {
-            Style::default().fg(theme::BACKGROUND).bg(theme::ACCENT)
+            theme.filled(theme.primary)
         } else {
-            theme::muted().bg(theme::BUTTON)
+            theme.muted_on(theme.button)
         };
         frame.render_widget(Paragraph::new(label).centered().style(style), button);
-        self.workspace_hover().when(available).paint(frame, button);
+        self.workspace_hover()
+            .when(available)
+            .paint(frame, button, theme);
 
         let preview = self.active_preview();
         if cached {
-            preview.draw_cached(frame, body);
+            preview.draw_cached(frame, body, theme);
         } else {
-            preview.draw(frame, body);
+            preview.draw_with_theme(frame, body, theme);
         }
     }
 }

@@ -96,12 +96,8 @@ fn new_text_area(lines: Vec<String>) -> TextArea<'static> {
     let mut text = TextArea::new(lines);
     text.set_tab_length(TAB_WIDTH);
     text.set_wrap_mode(WrapMode::WordOrGlyph);
-    text.set_style(Style::default().fg(theme::TEXT).bg(theme::EDITOR));
-    text.set_line_number_style(theme::muted().bg(theme::EDITOR));
     text.set_cursor_line_style(Style::default());
     text.set_cursor_style(Style::default());
-    text.set_selection_style(Style::default().bg(theme::SELECTION));
-    text.set_search_style(Style::default().bg(theme::KEYCAP));
     text
 }
 
@@ -698,7 +694,7 @@ impl Editor {
         }
     }
 
-    fn draw_status(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
+    fn draw_status(&mut self, frame: &mut Frame, area: Rect, focused: bool, theme: &theme::Theme) {
         if area.height < 3 {
             return;
         }
@@ -710,7 +706,7 @@ impl Editor {
             1,
         );
         if self.search.open {
-            self.search.draw(frame, footer, focused);
+            self.search.draw(frame, footer, focused, theme);
             return;
         }
 
@@ -723,7 +719,7 @@ impl Editor {
         let position = format!("{}:{}{}", cursor.0 + 1, cursor.1 + 1, modified);
         let status = match &self.vim {
             Some(vim) => Line::from(vec![
-                Span::styled("VIM", Style::default().fg(theme::GREEN)),
+                Span::styled("VIM", theme.on(theme.success, theme.background)),
                 Span::raw(format!(" {} {position}", vim.label())),
             ]),
             None => Line::from(position),
@@ -733,11 +729,11 @@ impl Editor {
             Constraint::Min(0),
         ])
         .areas(footer);
-        frame.render_widget(Paragraph::new(status).style(theme::muted()), position);
+        frame.render_widget(Paragraph::new(status).style(theme.muted()), position);
 
         if !self.notice.is_empty() {
             frame.render_widget(
-                Paragraph::new(self.notice.as_str()).style(theme::muted()),
+                Paragraph::new(self.notice.as_str()).style(theme.muted()),
                 controls,
             );
         }
@@ -992,9 +988,17 @@ impl Editor {
         }
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, theme: &theme::Theme) {
+        self.text.set_style(theme.text());
+        self.text
+            .set_line_number_style(theme.muted_on(theme.background));
+        self.text
+            .set_selection_style(Style::new().bg(theme.selection));
+        self.text
+            .set_search_style(theme.on(theme.foreground, theme.keycap));
+
         let panel = Block::default()
-            .style(Style::default().bg(theme::EDITOR))
+            .style(Style::default().bg(theme.background))
             .padding(Padding::new(
                 theme::PANEL_PADDING,
                 theme::PANEL_PADDING,
@@ -1009,9 +1013,9 @@ impl Editor {
             crate::terminal::show_text_cursor(frame, &self.text, area);
         }
 
-        self.highlighting.update(self.text.lines());
-        self.draw_highlighting(frame, content);
-        self.draw_status(frame, area, focused);
+        self.highlighting.update(self.text.lines(), theme);
+        self.draw_highlighting(frame, content, theme);
+        self.draw_status(frame, area, focused, theme);
     }
 
     pub fn go_to_line(&mut self, line: usize) {
@@ -1023,7 +1027,13 @@ impl Editor {
         ));
     }
 
-    pub fn draw_problems(&self, frame: &mut Frame, area: Rect, lines: &[usize]) {
+    pub fn draw_problems(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        lines: &[usize],
+        theme: &theme::Theme,
+    ) {
         let content = area.inner(ratatui::layout::Margin::new(theme::PANEL_PADDING, 1));
         let (scroll_row, _) = self.text.scroll_offset();
         for y in 0..content.height {
@@ -1035,22 +1045,25 @@ impl Editor {
             if content.width > 0 && starts_line && lines.contains(&(position.0 + 1)) {
                 for x in 0..content.width {
                     let cell = &mut frame.buffer_mut()[(content.x + x, content.y + y)];
-                    if cell.bg == theme::EDITOR {
-                        cell.set_bg(theme::ELEVATED);
+                    if cell.bg == theme.background {
+                        cell.set_bg(theme.elevated);
+                        cell.set_fg(theme.ink(cell.fg, theme.elevated));
                     }
                 }
 
                 let cell = &mut frame.buffer_mut()[(content.x, content.y + y)];
-                cell.set_symbol("!").set_fg(theme::ERROR);
+                cell.set_symbol("!");
+                cell.set_fg(theme.ink(theme.error, cell.bg));
                 let number_width = self.text.line_number_width().min(content.width);
                 for x in 1..number_width {
-                    frame.buffer_mut()[(content.x + x, content.y + y)].set_fg(theme::ERROR);
+                    let cell = &mut frame.buffer_mut()[(content.x + x, content.y + y)];
+                    cell.set_fg(theme.ink(theme.error, cell.bg));
                 }
             }
         }
     }
 
-    fn draw_highlighting(&self, frame: &mut Frame, content: Rect) {
+    fn draw_highlighting(&self, frame: &mut Frame, content: Rect, theme: &theme::Theme) {
         let (scroll_row, scroll_column) = self.text.scroll_offset();
         let number_width = self.text.line_number_width();
 
@@ -1070,7 +1083,8 @@ impl Editor {
                     .get(position.0)
                     .and_then(|colors| colors.get(position.1))
                 {
-                    frame.buffer_mut()[(content.x + x, content.y + y)].set_fg(*color);
+                    let cell = &mut frame.buffer_mut()[(content.x + x, content.y + y)];
+                    cell.set_fg(theme.ink(*color, cell.bg));
                 }
             }
         }
@@ -1078,18 +1092,19 @@ impl Editor {
 }
 
 /// Reuse the editor's LaTeX palette when rendering read-only proposal lines.
-pub fn source_colors(source: &str) -> Vec<Vec<Color>> {
+pub fn source_colors(source: &str, theme: &theme::Theme) -> Vec<Vec<Color>> {
     let Ok(mut highlighting) = Highlighting::new() else {
         return Vec::new();
     };
     let lines: Vec<String> = source.lines().map(str::to_owned).collect();
-    highlighting.update(&lines);
+    highlighting.update(&lines, theme);
 
     highlighting.colors
 }
 
 struct Highlighting {
-    theme: Theme,
+    syntax_theme: Theme,
+    palette: [Color; 4],
     source: Vec<String>,
     colors: Vec<Vec<Color>>,
 }
@@ -1097,36 +1112,51 @@ struct Highlighting {
 impl Highlighting {
     fn new() -> Result<Self> {
         let mut syntax_theme = Theme::default();
-        syntax_theme.settings.foreground = Some(syntax_color(theme::TEXT));
-        // These are standard TextMate scopes provided by Syntect's bundled LaTeX grammar.
-        for (scope, color) in [
-            ("support.function, keyword, storage", theme::SYNTAX_COMMAND),
-            (
-                "string, entity.name, variable.parameter",
-                theme::SYNTAX_ARGUMENT,
-            ),
-            ("comment", theme::MUTED),
-            ("punctuation", theme::TEXT),
+        // These scopes come from Syntect's bundled LaTeX grammar.
+        for scope in [
+            "support.function, keyword, storage",
+            "string, entity.name, variable.parameter",
+            "comment",
+            "punctuation",
         ] {
             syntax_theme.scopes.push(ThemeItem {
                 scope: scope.parse()?,
-                style: StyleModifier {
-                    foreground: Some(syntax_color(color)),
-                    ..StyleModifier::default()
-                },
+                style: StyleModifier::default(),
             });
         }
 
         Ok(Self {
-            theme: syntax_theme,
+            syntax_theme,
+            palette: [Color::Reset; 4],
             source: Vec::new(),
             colors: Vec::new(),
         })
     }
 
-    fn update(&mut self, lines: &[String]) {
-        if self.source == lines {
+    fn update(&mut self, lines: &[String], theme: &theme::Theme) {
+        let palette = [
+            theme.syntax_command,
+            theme.syntax_argument,
+            theme.subdued,
+            theme.foreground,
+        ];
+        if self.source == lines && self.palette == palette {
             return;
+        }
+
+        self.palette = palette;
+        // Syntect emits RGB. Use the original Texo colors to identify syntax roles
+        // so their display colors can also come from the host's ANSI palette.
+        let role_colors = [
+            theme::TEXO.syntax_command,
+            theme::TEXO.syntax_argument,
+            theme::TEXO.subdued,
+            theme::TEXO.foreground,
+        ]
+        .map(syntax_color);
+        self.syntax_theme.settings.foreground = role_colors.last().copied();
+        for (scope, role_color) in self.syntax_theme.scopes.iter_mut().zip(role_colors) {
+            scope.style.foreground = Some(role_color);
         }
 
         static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
@@ -1134,7 +1164,7 @@ impl Highlighting {
         let syntax = syntaxes
             .find_syntax_by_extension("tex")
             .unwrap_or_else(|| syntaxes.find_syntax_plain_text());
-        let mut highlighter = HighlightLines::new(syntax, &self.theme);
+        let mut highlighter = HighlightLines::new(syntax, &self.syntax_theme);
 
         // Preserve parser state across lines, including multiline comments and arguments.
         self.colors = lines
@@ -1145,13 +1175,15 @@ impl Highlighting {
                     Ok(tokens) => tokens
                         .into_iter()
                         .flat_map(|(style, text)| {
-                            let color = style.foreground;
-                            text.chars()
-                                .map(move |_| Color::Rgb(color.r, color.g, color.b))
+                            let color = role_colors
+                                .iter()
+                                .position(|&role| role == style.foreground)
+                                .map_or(theme.foreground, |index| palette[index]);
+                            text.chars().map(move |_| color)
                         })
                         .take(line.chars().count())
                         .collect(),
-                    Err(_) => vec![theme::TEXT; line.chars().count()],
+                    Err(_) => vec![theme.foreground; line.chars().count()],
                 }
             })
             .collect();
@@ -1400,7 +1432,7 @@ mod tests {
         let mut editor = Editor::open(path)?;
         editor.text.move_cursor(CursorMove::Bottom);
         let mut terminal = Terminal::new(TestBackend::new(40, 4))?;
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         let (scroll_row, _) = editor.text.scroll_offset();
         assert!(scroll_row > 0);
 
@@ -1423,13 +1455,53 @@ mod tests {
     #[test]
     fn syntax_colors_follow_tex_commands_and_comments_after_edits() -> Result<()> {
         let mut highlighting = Highlighting::new()?;
-        highlighting.update(&[r"\section{Experience} % Notes".to_owned()]);
-        assert_eq!(highlighting.colors[0][1], theme::SYNTAX_COMMAND);
-        assert_eq!(highlighting.colors[0][9], theme::SYNTAX_ARGUMENT);
-        assert_eq!(*highlighting.colors[0].last().unwrap(), theme::MUTED);
+        let source = [r"\section{Experience} % Notes".to_owned()];
+        highlighting.update(&source, &theme::TEXO);
+        assert_eq!(highlighting.colors[0][1], theme::TEXO.syntax_command);
+        assert_eq!(highlighting.colors[0][9], theme::TEXO.syntax_argument);
+        assert_eq!(*highlighting.colors[0].last().unwrap(), theme::TEXO.subdued);
 
-        highlighting.update(&["Plain résumé".to_owned()]);
-        assert_eq!(highlighting.colors[0], vec![theme::TEXT; 12]);
+        let dracula = theme::ThemeName::Dracula.palette();
+        highlighting.update(&source, dracula);
+        assert_eq!(highlighting.colors[0][1], dracula.syntax_command);
+        assert_eq!(highlighting.colors[0][9], dracula.syntax_argument);
+
+        let terminal = theme::ThemeName::Terminal.palette();
+        highlighting.update(&source, terminal);
+        assert_eq!(highlighting.colors[0][1], Color::Blue);
+        assert_eq!(highlighting.colors[0][9], Color::Magenta);
+        assert_eq!(*highlighting.colors[0].last().unwrap(), Color::Reset);
+
+        highlighting.update(&["Plain resume".to_owned()], &theme::TEXO);
+        assert_eq!(highlighting.colors[0], vec![theme::TEXO.foreground; 12]);
+        Ok(())
+    }
+
+    #[test]
+    fn problem_line_keeps_syntax_readable_on_its_raised_surface() -> Result<()> {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("resume.tex");
+        let source = r"\section{Experience}";
+        fs::write(&path, source)?;
+        let mut editor = Editor::open(path)?;
+        let mut terminal = Terminal::new(TestBackend::new(40, 6))?;
+        let theme = theme::ThemeName::Nord.palette();
+
+        terminal.draw(|frame| {
+            editor.draw(frame, frame.area(), false, theme);
+            editor.draw_problems(frame, frame.area(), &[1], theme);
+        })?;
+
+        let x = theme::PANEL_PADDING + editor.text.line_number_width() + r"\section{".len() as u16;
+        let argument = &terminal.backend().buffer()[(x, 1)];
+        assert_eq!(argument.symbol(), "E");
+        assert_eq!(argument.bg, theme.elevated);
+        assert_eq!(
+            argument.fg,
+            theme.ink(theme.syntax_argument, theme.elevated)
+        );
         Ok(())
     }
 
@@ -1449,7 +1521,7 @@ mod tests {
         editor.text.select_all();
         editor.text.move_cursor(CursorMove::End);
         let mut terminal = Terminal::new(TestBackend::new(18, 4))?;
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
 
         assert!(editor.text.scroll_offset().1 > 0);
         let buffer = terminal.backend().buffer();
@@ -1457,9 +1529,14 @@ mod tests {
             buffer
                 .content()
                 .iter()
-                .any(|cell| cell.bg == theme::SELECTION)
+                .any(|cell| cell.bg == theme::TEXO.selection)
         );
-        assert!(buffer.content().iter().any(|cell| cell.fg == theme::MUTED));
+        assert!(
+            buffer
+                .content()
+                .iter()
+                .any(|cell| cell.fg == theme::TEXO.subdued)
+        );
         assert_eq!(editor.source(), "李\t\\section{Résumé} % Notes");
         Ok(())
     }
@@ -1563,7 +1640,7 @@ mod viewport_tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 14))?;
             editor.text.move_cursor(CursorMove::Jump(0, 0));
             let area = Rect::new(0, 0, width, 14);
-            terminal.draw(|frame| editor.draw(frame, area, true))?;
+            terminal.draw(|frame| editor.draw(frame, area, true, &texo::theme::TEXO))?;
             let buffer = terminal.backend().buffer();
             let find = |symbol: &str| {
                 buffer
@@ -1577,8 +1654,8 @@ mod viewport_tests {
             let (comment_x, comment_y) = find("%");
             let (note_x, note_y) = find("N");
             assert!(comment_y > 1, "Comment should be on a continuation row");
-            assert_eq!(buffer[(comment_x, comment_y)].fg, theme::MUTED);
-            assert_eq!(buffer[(note_x, note_y)].fg, theme::MUTED);
+            assert_eq!(buffer[(comment_x, comment_y)].fg, theme::TEXO.subdued);
+            assert_eq!(buffer[(note_x, note_y)].fg, theme::TEXO.subdued);
 
             editor.handle_mouse(
                 area,
@@ -1631,7 +1708,7 @@ mod viewport_tests {
         editor.text.move_cursor(CursorMove::End);
         let area = Rect::new(0, 0, 22, 6);
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
-        terminal.draw(|frame| editor.draw(frame, area, true))?;
+        terminal.draw(|frame| editor.draw(frame, area, true, &texo::theme::TEXO))?;
         assert!(editor.text.scroll_offset().1 > 0);
         let buffer = terminal.backend().buffer();
         let index = buffer
@@ -1641,7 +1718,7 @@ mod viewport_tests {
             .unwrap();
         let column = index as u16 % area.width;
         let row = index as u16 / area.width;
-        assert_eq!(buffer[(column, row)].fg, theme::MUTED);
+        assert_eq!(buffer[(column, row)].fg, theme::TEXO.subdued);
         editor.handle_mouse(
             area,
             mouse(MouseEventKind::Down(MouseButton::Left), column, row),
@@ -1654,10 +1731,10 @@ mod viewport_tests {
             KeyCode::Left,
             KeyModifiers::CONTROL | KeyModifiers::ALT,
         ));
-        terminal.draw(|frame| editor.draw(frame, area, true))?;
+        terminal.draw(|frame| editor.draw(frame, area, true, &texo::theme::TEXO))?;
         assert!(editor.text.scroll_offset().1 < before);
         editor.apply_preferences(EditorPreferences::default());
-        terminal.draw(|frame| editor.draw(frame, area, true))?;
+        terminal.draw(|frame| editor.draw(frame, area, true, &texo::theme::TEXO))?;
         assert_eq!(editor.text.scroll_offset().1, 0);
         assert_eq!(editor.source(), "\\section{Experience} % Notes about work");
         Ok(())
@@ -1716,12 +1793,12 @@ mod editing_polish_tests {
 
         for width in [40, 24, 60, 16] {
             let mut terminal = Terminal::new(TestBackend::new(width, 8))?;
-            terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+            terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
             let buffer = terminal.backend().buffer();
             let highlighted = (1..7).any(|row| {
                 (0..width).any(|column| {
                     let cell = &buffer[(column, row)];
-                    cell.bg == theme::KEYCAP && cell.fg == theme::MUTED
+                    cell.bg == theme::TEXO.keycap && cell.fg == theme::TEXO.foreground
                 })
             });
             assert!(
@@ -1754,7 +1831,7 @@ mod editing_polish_tests {
         assert_eq!(editor.text.cursor(), (0, 29));
 
         let mut terminal = Terminal::new(TestBackend::new(24, 10))?;
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         let buffer = terminal.backend().buffer();
         let matches: Vec<_> = buffer
             .content()
@@ -1763,7 +1840,7 @@ mod editing_polish_tests {
             .filter(|(index, cell)| {
                 index / 24 > 0
                     && index / 24 < 9
-                    && (cell.bg == theme::KEYCAP || cell.bg == theme::ACCENT)
+                    && (cell.bg == theme::TEXO.keycap || cell.bg == theme::TEXO.primary)
             })
             .collect();
         // The component leaves its source cursor cell unshaded; the terminal caret is in the query.
@@ -1773,8 +1850,8 @@ mod editing_polish_tests {
         assert!(
             matches
                 .iter()
-                .filter(|(_, cell)| cell.bg == theme::KEYCAP)
-                .all(|(_, cell)| cell.fg == theme::MUTED)
+                .filter(|(_, cell)| cell.bg == theme::TEXO.keycap)
+                .all(|(_, cell)| cell.fg == theme::TEXO.foreground)
         );
         assert_eq!(editor.source(), source);
 
@@ -1821,7 +1898,7 @@ mod vim_navigation_tests {
         assert!(editor.vim.as_ref().unwrap().mode == vim::Mode::Visual);
 
         let mut terminal = Terminal::new(TestBackend::new(60, 10))?;
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         let visible: String = terminal
             .backend()
             .buffer()
@@ -1881,7 +1958,7 @@ mod vim_editing_tests {
         fs::write(&path, &source)?;
         let mut editor = vim_editor(path.clone())?;
         let mut terminal = Terminal::new(TestBackend::new(24, 12))?;
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
 
         editor.text.move_cursor(CursorMove::Jump(0, 12));
         commands(&mut editor, "dd");
@@ -1982,7 +2059,7 @@ mod caret_tests {
         editor.replace_source("李\t\\section{Résumé}");
         editor.text.move_cursor(CursorMove::Jump(0, 3));
         let mut terminal = Terminal::new(TestBackend::new(60, 8))?;
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         assert!(!footer(&terminal).contains("STANDARD"));
         assert!(!footer(&terminal).contains("VIM"));
         assert!(footer(&terminal).contains("1:4"));
@@ -1998,27 +2075,30 @@ mod caret_tests {
         );
         assert_eq!(
             terminal.backend().buffer()[position].fg,
-            theme::SYNTAX_COMMAND
+            theme::TEXO.syntax_command
         );
-        assert_eq!(terminal.backend().buffer()[position].bg, theme::EDITOR);
+        assert_eq!(
+            terminal.backend().buffer()[position].bg,
+            theme::TEXO.background
+        );
 
         editor.apply_preferences(EditorPreferences {
             mode: EditingMode::Vim,
             ..EditorPreferences::default()
         });
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         assert!(footer(&terminal).contains("VIM NORMAL"));
         assert_eq!(editor.terminal_cursor_style(), SetCursorStyle::SteadyBlock);
         editor.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         assert!(footer(&terminal).contains("VIM INSERT"));
         assert_eq!(editor.terminal_cursor_style(), SetCursorStyle::BlinkingBar);
         editor.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         editor.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
-        terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
         assert!(footer(&terminal).contains("VIM VISUAL"));
         assert_eq!(editor.terminal_cursor_style(), SetCursorStyle::SteadyBlock);
-        terminal.draw(|frame| editor.draw(frame, frame.area(), false))?;
+        terminal.draw(|frame| editor.draw(frame, frame.area(), false, &texo::theme::TEXO))?;
         assert!(!terminal.backend().cursor_visible());
         Ok(())
     }
@@ -2042,7 +2122,7 @@ mod caret_tests {
                 ..EditorPreferences::default()
             });
             let mut terminal = Terminal::new(TestBackend::new(width, 6))?;
-            terminal.draw(|frame| editor.draw(frame, frame.area(), true))?;
+            terminal.draw(|frame| editor.draw(frame, frame.area(), true, &texo::theme::TEXO))?;
             let position = terminal.backend().cursor_position();
             assert!(terminal.backend().cursor_visible());
             assert_eq!(terminal.backend().buffer()[position].symbol(), "§");

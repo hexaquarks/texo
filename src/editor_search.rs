@@ -27,10 +27,7 @@ pub(super) struct Search {
 impl Default for Search {
     fn default() -> Self {
         let mut input = TextArea::default();
-        input.set_style(theme::text());
-        input.set_cursor_line_style(theme::text());
         input.set_cursor_style(Style::default());
-        input.set_selection_style(theme::text().bg(theme::SELECTION));
 
         Self {
             input,
@@ -171,7 +168,18 @@ impl Search {
         self.notice = if found { "" } else { "No match" };
     }
 
-    pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        theme: &theme::Theme,
+    ) {
+        self.input.set_style(theme.text());
+        self.input.set_cursor_line_style(theme.text());
+        self.input
+            .set_selection_style(theme.text().bg(theme.selection));
+
         let [label, input, hint] = Layout::horizontal([
             Constraint::Length(SEARCH_LABEL_WIDTH),
             Constraint::Min(1),
@@ -183,7 +191,7 @@ impl Search {
         } else {
             "Find: "
         };
-        frame.render_widget(Paragraph::new(prompt).style(theme::muted()), label);
+        frame.render_widget(Paragraph::new(prompt).style(theme.muted()), label);
         frame.render_widget(&self.input, input);
         if focused {
             crate::terminal::show_text_cursor(frame, &self.input, input);
@@ -197,6 +205,6 @@ impl Search {
         } else {
             "Find paused"
         };
-        frame.render_widget(Paragraph::new(hint_text).style(theme::muted()), hint);
+        frame.render_widget(Paragraph::new(hint_text).style(theme.muted()), hint);
     }
 }

@@ -1,10 +1,8 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::Style,
     widgets::Paragraph,
 };
-use texo::theme;
 
 use super::{App, workspace_view::pane_content};
 
@@ -87,23 +85,21 @@ impl App {
     }
 
     pub(super) fn draw_pdf_toolbar(&self, frame: &mut Frame, content: Rect) {
+        let theme = self.theme();
         let buttons = self.toolbar_layout(content);
         let labels = self.toolbar_labels(content.width);
         let compile_enabled = !self.session.empty_workspace && !self.pdf_building();
         let export_enabled = self.ensure_export_ready().is_ok();
 
         let compile_style = if compile_enabled {
-            Style::default()
-                .fg(theme::BACKGROUND)
-                .bg(theme::GREEN)
-                .bold()
+            theme.filled(theme.success).bold()
         } else {
-            theme::muted().bg(theme::BUTTON)
+            theme.muted_on(theme.button)
         };
         let export_style = if export_enabled {
-            theme::text().bg(theme::KEYCAP).bold()
+            theme.on(theme.foreground, theme.keycap).bold()
         } else {
-            theme::muted().bg(theme::BUTTON)
+            theme.muted_on(theme.button)
         };
 
         frame.render_widget(
@@ -118,8 +114,8 @@ impl App {
         let can_rebuild_history = self.session.history.view.is_some();
         hover
             .when(compile_enabled || can_rebuild_history)
-            .paint(frame, buttons[0]);
-        hover.when(export_enabled).paint(frame, buttons[1]);
+            .paint(frame, buttons[0], theme);
+        hover.when(export_enabled).paint(frame, buttons[1], theme);
     }
 }
 
@@ -137,6 +133,7 @@ mod tests {
         style::Color,
     };
     use std::fs;
+    use texo::theme;
 
     const SCREEN: Rect = Rect::new(0, 0, 160, 45);
 
@@ -162,12 +159,12 @@ mod tests {
 
         let hovered = &terminal.backend().buffer()[compile_label];
         assert_eq!(hovered.symbol(), "R");
-        assert_eq!(hovered.fg, theme::BACKGROUND);
+        assert_eq!(hovered.fg, theme::TEXO.background);
         let Color::Rgb(red, green, blue) = hovered.bg else {
             panic!("Expected a green RGB fill for the hovered Recompile button");
         };
         assert!(green > red && green > blue);
-        assert_ne!(hovered.bg, theme::GREEN);
+        assert_ne!(hovered.bg, theme::TEXO.success);
 
         app.handle_event(
             Event::Mouse(MouseEvent {

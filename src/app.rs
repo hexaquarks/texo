@@ -9,6 +9,7 @@ use anyhow::Context;
 
 use ratatui::DefaultTerminal;
 use texo::preview::Preview;
+use texo::theme::{Theme, ThemeName};
 
 use crate::{
     actions::{ActionMenu, ExportDialog},
@@ -53,6 +54,7 @@ struct App {
     settings_path: PathBuf,
     prefix: Prefix,
     editor_preferences: crate::config::EditorPreferences,
+    saved_theme: ThemeName,
     pane_sizes: PaneSizes,
     pane_drag: Option<pane_navigation::PaneDrag>,
     layout_state_path: Option<PathBuf>,
@@ -85,6 +87,7 @@ pub fn run(
     let settings = Settings::load(&app.settings_path)?;
     app.prefix = Prefix::new(&settings.keybindings.prefix)?;
     app.apply_editor_preferences(settings.editor);
+    app.saved_theme = settings.theme;
 
     let result = app.run_event_loop(terminal);
     let cleanup = app.release_terminal_images(terminal.backend_mut());
@@ -124,6 +127,7 @@ impl App {
             settings_path: Settings::path()?,
             prefix: Prefix::default(),
             editor_preferences: crate::config::EditorPreferences::default(),
+            saved_theme: ThemeName::default(),
             pane_sizes: PaneSizes::default(),
             pane_drag: None,
             layout_state_path: None,
@@ -148,6 +152,13 @@ impl App {
         }
 
         Ok(app)
+    }
+
+    fn theme(&self) -> &'static Theme {
+        self.settings
+            .as_ref()
+            .map_or(self.saved_theme, |dialog| dialog.theme)
+            .palette()
     }
 
     fn apply_editor_preferences(&mut self, preferences: crate::config::EditorPreferences) {

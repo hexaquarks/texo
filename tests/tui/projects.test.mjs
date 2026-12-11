@@ -118,6 +118,7 @@ async function importResume(terminal, path, name) {
     await prefix(terminal, 'i');
     await terminal.getByText('Choose a .tex file').expect();
     await replaceField(terminal, path);
+    await terminal.waitIdle();
     await terminal.getByText('Imported resume').click();
     await replaceField(terminal, name);
     await terminal.press('Enter');

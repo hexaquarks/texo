@@ -11,7 +11,6 @@ use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use texo::{
     auth::{Keychain, Profile, Provider, disconnect},
     resume_tools::{DocumentSummary, DocumentWorkspace},
-    theme,
 };
 
 use crate::{
@@ -503,10 +502,8 @@ impl Assistant {
 fn new_input() -> TextArea<'static> {
     let mut input = TextArea::default();
     input.set_wrap_mode(WrapMode::WordOrGlyph);
-    input.set_style(theme::text().bg(theme::BUTTON));
     input.set_cursor_line_style(Style::default());
     input.set_placeholder_text("Ask Texo...");
-    input.set_placeholder_style(theme::muted().bg(theme::BUTTON));
     input
 }
 

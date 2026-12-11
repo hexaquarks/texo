@@ -131,21 +131,26 @@ impl ActionMenu {
         Some(self.selected())
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
+    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover, theme: &theme::Theme) {
         let [area, choices, help] = self.layout(frame.area());
         frame.render_widget(Clear, area);
-        let title = Line::styled(format!(" {} ", self.title), theme::dialog_title());
-        frame.render_widget(dialog_block(title), area);
+        let title = Line::styled(format!(" {} ", self.title), theme.dialog_title());
+        frame.render_widget(
+            dialog_block(title)
+                .border_style(theme.dialog_title())
+                .style(theme.dialog()),
+            area,
+        );
         if let Some(context) = &self.context {
             let inner = dialog_block("").padding(Padding::uniform(1)).inner(area);
             frame.render_widget(
-                Paragraph::new(context.as_str()).style(theme::muted()),
+                Paragraph::new(context.as_str()).style(theme.muted()),
                 Rect { height: 2, ..inner },
             );
             if matches!(self.selected(), Action::ReloadSource) {
                 frame.render_widget(
                     Paragraph::new("Replace the working copy with the source currently on disk.")
-                        .style(theme::muted())
+                        .style(theme.muted())
                         .wrap(ratatui::widgets::Wrap { trim: false }),
                     Rect::new(choices.x, choices.bottom(), choices.width, 2),
                 );
@@ -159,35 +164,39 @@ impl ActionMenu {
             .map(|(index, (_, description))| {
                 let line = Line::from(format!(" {description}"));
                 let style = if selected == Some(index) {
-                    theme::dialog().fg(theme::ACCENT).bg(theme::SELECTION)
+                    theme.on(theme.primary, theme.selection)
                 } else {
-                    theme::dialog()
+                    theme.dialog()
                 };
 
                 ListItem::new(line).style(style)
             });
 
-        let list = List::new(rows)
-            .style(theme::dialog())
-            .highlight_symbol("› ");
+        let list = List::new(rows).style(theme.dialog()).highlight_symbol("› ");
         frame.render_stateful_widget(list, choices, &mut self.state);
-        hover.rows(frame, choices, self.state.offset(), self.entries.len());
+        hover.rows(
+            frame,
+            choices,
+            self.state.offset(),
+            self.entries.len(),
+            theme,
+        );
         if self.context.is_some() {
             frame.render_widget(
                 Block::default()
                     .borders(Borders::TOP)
-                    .border_style(theme::muted()),
+                    .border_style(theme.muted()),
                 Rect::new(help.x, help.y.saturating_sub(1), help.width, 1),
             );
         }
 
         frame.render_widget(
-            Paragraph::new(theme::shortcuts(&[
+            Paragraph::new(theme.shortcuts(&[
                 ("j/k", "move"),
                 ("Enter", "select"),
                 ("Esc", "close"),
             ]))
-            .style(theme::dialog()),
+            .style(theme.dialog()),
             help,
         );
     }
@@ -213,12 +222,12 @@ pub struct ExportDialog {
 }
 
 impl ExportDialog {
-    pub fn new(document: &Path, project: Option<&Project>) -> Self {
+    pub fn new(document: &Path, project: Option<&Project>, theme: &theme::Theme) -> Self {
         let filename = outputs::default_filename(document, project);
         let mut input = TextArea::new(vec![filename]);
-        input.set_style(theme::dialog());
+        input.set_style(theme.dialog());
         input.set_cursor_line_style(Style::default());
-        input.set_cursor_style(Style::default().bg(theme::ACCENT).fg(theme::BACKGROUND));
+        input.set_cursor_style(theme.filled(theme.primary));
         crate::terminal::move_to_input_end(&mut input);
 
         let directory = project
@@ -436,7 +445,7 @@ impl ExportDialog {
         None
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover) {
+    pub fn draw(&mut self, frame: &mut Frame, hover: crate::hover::Hover, theme: &theme::Theme) {
         let layout = self.layout(frame.area());
         self.completion.draw_form(
             frame,
@@ -444,29 +453,36 @@ impl ExportDialog {
             "Export PDF",
             self.focus == ExportControl::Folder,
             hover,
+            theme,
         );
         frame.render_widget(
-            Paragraph::new(self.context.as_str()).style(theme::muted()),
+            Paragraph::new(self.context.as_str()).style(theme.muted()),
             layout.row(0, 1),
         );
+        let folder = layout.row(3, 3);
+        let filename = layout.row(8, 3);
         frame.render_widget(Paragraph::new("Folder"), layout.row(2, 1));
         field(
             frame,
-            layout.row(3, 3),
+            folder,
             &self.folder,
             self.focus == ExportControl::Folder,
+            hover.contains(layout.row(2, 4)),
+            theme,
         );
         frame.render_widget(Paragraph::new("Filename"), layout.row(7, 1));
         field(
             frame,
-            layout.row(8, 3),
+            filename,
             &self.input,
             self.focus == ExportControl::Filename,
+            hover.contains(layout.row(7, 4)),
+            theme,
         );
         frame.render_widget(
             Paragraph::new(self.message.as_str())
                 .wrap(ratatui::widgets::Wrap { trim: false })
-                .style(theme::dialog().fg(theme::ERROR)),
+                .style(theme.on(theme.error, theme.elevated).bold()),
             layout.row(11, 3),
         );
         let focus = match self.focus {
@@ -480,9 +496,9 @@ impl ExportDialog {
             self.action_label(),
             focus,
             self.overwrite_path.is_some(),
+            theme,
         );
-        hover.paint_each(frame, [layout.row(2, 4), layout.row(7, 4)]);
-        hover.paint_each(frame, layout.buttons);
+        hover.paint_each(frame, layout.buttons, theme);
     }
 }
 
@@ -491,8 +507,6 @@ fn dialog_block<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme::dialog_title())
-        .style(theme::dialog())
 }
 
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
@@ -518,7 +532,7 @@ mod tests {
 
         let mut menu = ActionMenu::for_resume("Example");
         let mut terminal = Terminal::new(TestBackend::new(80, 30))?;
-        terminal.draw(|frame| menu.draw(frame, Default::default()))?;
+        terminal.draw(|frame| menu.draw(frame, Default::default(), &texo::theme::TEXO))?;
         let [_, choices, help] = menu.layout(terminal.backend().buffer().area);
 
         assert!(
@@ -541,7 +555,7 @@ mod tests {
         fs::write(&source, "new pdf")?;
         fs::write(&destination, "old pdf")?;
 
-        let mut dialog = ExportDialog::new(&document, None);
+        let mut dialog = ExportDialog::new(&document, None, &texo::theme::TEXO);
         assert!(dialog.export(&source)?.is_none());
         assert_eq!(fs::read_to_string(&destination)?, "old pdf");
 
@@ -554,7 +568,11 @@ mod tests {
 
     #[test]
     fn export_opens_with_both_carets_at_the_end_of_their_values() {
-        let dialog = ExportDialog::new(Path::new("/tmp/Équipe/東京/cv.tex"), None);
+        let dialog = ExportDialog::new(
+            Path::new("/tmp/Équipe/東京/cv.tex"),
+            None,
+            &texo::theme::TEXO,
+        );
         for field in [&dialog.folder, &dialog.input] {
             assert_eq!(field.cursor(), (0, field.lines()[0].chars().count()));
             assert!(!field.is_selecting());
@@ -570,7 +588,7 @@ mod tests {
         let document = directory.path().join("main.tex");
         fs::write(&source, "pdf")?;
         fs::write(directory.path().join("main-export.pdf"), "existing")?;
-        let mut dialog = ExportDialog::new(&document, None);
+        let mut dialog = ExportDialog::new(&document, None, &texo::theme::TEXO);
         assert!(dialog.export(&source)?.is_none());
 
         let screen = Rect::new(0, 0, 100, 30);
@@ -615,7 +633,7 @@ mod tests {
 
         let screen = Rect::new(0, 0, 40, 16);
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-        let mut dialog = ExportDialog::new(&document, None);
+        let mut dialog = ExportDialog::new(&document, None, &texo::theme::TEXO);
         dialog.handle_event(key(KeyCode::BackTab), screen);
         dialog.folder.select_all();
         dialog.handle_event(Event::Paste("./Fin".into()), screen);
@@ -658,13 +676,13 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 28))?;
         let screen = terminal.backend().buffer().area;
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-        let mut dialog = ExportDialog::new(&root.path().join("main.tex"), None);
+        let mut dialog = ExportDialog::new(&root.path().join("main.tex"), None, &texo::theme::TEXO);
         dialog.handle_event(key(KeyCode::BackTab), screen);
         dialog.folder.select_all();
         dialog.handle_event(Event::Paste("Rep".into()), screen);
         dialog.handle_event(key(KeyCode::Tab), screen);
 
-        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
         let reports = terminal.backend().to_string();
         assert_eq!(dialog.folder.lines(), &["Reports/"]);
         assert!(
@@ -676,7 +694,7 @@ mod tests {
         dialog.handle_event(key(KeyCode::Up), screen);
         dialog.handle_event(key(KeyCode::Tab), screen);
         assert!(dialog.handle_event(key(KeyCode::Enter), screen).is_none());
-        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
         let current = terminal.backend().to_string();
         assert_eq!(dialog.folder.lines(), &["Reports/Current/"]);
         assert!(
@@ -693,7 +711,7 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert!(dialog.handle_event(click_january, screen).is_none());
-        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
         assert_eq!(dialog.folder.lines(), &["Reports/Current/January/"]);
         assert!(terminal.backend().to_string().contains("Final/"));
         Ok(())
@@ -713,14 +731,14 @@ mod tests {
             fs::create_dir(root.path().join(format!("{prefix} {suffix}")))?;
         }
 
-        let mut dialog = ExportDialog::new(&root.path().join("main.tex"), None);
+        let mut dialog = ExportDialog::new(&root.path().join("main.tex"), None, &texo::theme::TEXO);
         let mut terminal = Terminal::new(TestBackend::new(38, 22))?;
         let screen = terminal.backend().buffer().area;
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         dialog.handle_event(key(KeyCode::BackTab), screen);
         dialog.folder.select_all();
         dialog.handle_event(key(KeyCode::Char('S')), screen);
-        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
         let initial = terminal.backend().to_string();
         for suffix in [" A/", " B/", " C/", " D/"] {
             assert!(initial.contains(suffix), "{initial}");
@@ -731,7 +749,7 @@ mod tests {
         for _ in 0..5 {
             dialog.handle_event(key(KeyCode::Down), screen);
         }
-        terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+        terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
         let scrolled = terminal.backend().to_string();
         assert!(scrolled.contains(" E/"));
         assert!(!scrolled.contains(" A/"));
@@ -753,7 +771,7 @@ mod tests {
         fs::write(&source, "PDF")?;
         fs::create_dir_all(root.path().join("Exports/Archive"))?;
 
-        let mut dialog = ExportDialog::new(&document, None);
+        let mut dialog = ExportDialog::new(&document, None, &texo::theme::TEXO);
         let screen = Rect::new(0, 0, 80, 24);
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         dialog.handle_event(key(KeyCode::BackTab), screen);
@@ -776,16 +794,16 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
 
         let mut menu = ActionMenu::for_resume("Example");
-        let mut export = ExportDialog::new(Path::new("/tmp/main.tex"), None);
+        let mut export = ExportDialog::new(Path::new("/tmp/main.tex"), None, &texo::theme::TEXO);
         for (width, height) in [(100, 30), (40, 16), (20, 8), (1, 1)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height))?;
-            terminal.draw(|frame| menu.draw(frame, Default::default()))?;
-            terminal.draw(|frame| export.draw(frame, Default::default()))?;
+            terminal.draw(|frame| menu.draw(frame, Default::default(), &texo::theme::TEXO))?;
+            terminal.draw(|frame| export.draw(frame, Default::default(), &texo::theme::TEXO))?;
         }
 
         let screen = Rect::new(0, 0, 100, 30);
         let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height))?;
-        terminal.draw(|frame| menu.draw(frame, Default::default()))?;
+        terminal.draw(|frame| menu.draw(frame, Default::default(), &texo::theme::TEXO))?;
         let [_, choices, _] = menu.layout(screen);
         assert!(menu.click(screen, choices.x, choices.bottom()).is_none());
         Ok(())

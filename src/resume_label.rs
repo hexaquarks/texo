@@ -1,11 +1,15 @@
 use std::{
+    borrow::Cow,
     fs,
     io::{ErrorKind, Write},
     path::Path,
 };
 
 use anyhow::{Context, Result, ensure};
-use ratatui::style::Color;
+use ratatui::{
+    style::{Color, Style},
+    text::{Line, Span},
+};
 use serde::{Deserialize, Serialize};
 use texo::theme;
 
@@ -34,13 +38,29 @@ impl LabelColor {
         }
     }
 
-    pub fn color(self) -> Color {
+    pub fn color(self, theme: &theme::Theme) -> Color {
         match self {
-            Self::Blue => theme::ACCENT,
-            Self::Teal => theme::TEAL,
-            Self::Lavender => theme::LAVENDER,
-            Self::Gold => Color::Rgb(249, 226, 175),
+            Self::Blue => theme.label_blue,
+            Self::Teal => theme.label_teal,
+            Self::Lavender => theme.label_lavender,
+            Self::Gold => theme.warning,
         }
+    }
+
+    pub fn line<'a>(
+        self,
+        label: impl Into<Cow<'a, str>>,
+        indent: usize,
+        surface: Color,
+        theme: &theme::Theme,
+    ) -> Line<'a> {
+        let hue = self.color(theme);
+        let ink = theme.ink(hue, surface);
+
+        Line::from(vec![
+            Span::raw(" ".repeat(indent)),
+            Span::styled(label, Style::new().fg(ink)),
+        ])
     }
 }
 

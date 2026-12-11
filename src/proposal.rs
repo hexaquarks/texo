@@ -21,12 +21,17 @@ pub struct ProposalReview {
     pub edit: ProposedEdit,
     lines: Vec<Line<'static>>,
     current_lines: Vec<Line<'static>>,
+    theme: &'static theme::Theme,
     vertical_offset: u16,
     horizontal_offset: u16,
 }
 
 impl ProposalReview {
     pub fn new(proposal: &ProposedEdit) -> Self {
+        Self::styled(proposal, &theme::TEXO)
+    }
+
+    fn styled(proposal: &ProposedEdit, theme: &'static theme::Theme) -> Self {
         let diff = TextDiff::configure()
             .timeout(DIFF_TIMEOUT)
             .diff_lines(&proposal.source_before, &proposal.source_after);
@@ -39,7 +44,7 @@ impl ProposalReview {
             .len()
             .max(MIN_LINE_NUMBER_WIDTH);
 
-        let after_colors = source_colors(&proposal.source_after);
+        let after_colors = source_colors(&proposal.source_after, theme);
 
         let lines = diff
             .iter_all_changes()
@@ -59,16 +64,19 @@ impl ProposalReview {
 
                 let colors = after_colors.get(index);
                 let mut spans = vec![
-                    Span::styled(format!("{number:>number_width$} "), theme::muted()),
-                    Span::styled(format!("{marker} "), Style::default().fg(theme::ACCENT)),
+                    Span::styled(format!("{number:>number_width$} "), theme.muted()),
+                    Span::styled(
+                        format!("{marker} "),
+                        Style::default().fg(theme.ink(theme.primary, theme.background)),
+                    ),
                 ];
 
                 for (index, character) in text.chars().enumerate() {
                     let color = colors
                         .and_then(|line| line.get(index))
                         .copied()
-                        .unwrap_or(theme::TEXT);
-                    let style = Style::default().fg(color);
+                        .unwrap_or(theme.foreground);
+                    let style = Style::default().fg(theme.ink(color, theme.background));
 
                     if let Some(last) = spans.last_mut()
                         && last.style == style
@@ -79,11 +87,11 @@ impl ProposalReview {
                     }
                 }
 
-                Some(Line::from(spans).style(theme::text()))
+                Some(Line::from(spans).style(theme.text()))
             })
             .collect();
 
-        let current_colors = source_colors(&proposal.source_before);
+        let current_colors = source_colors(&proposal.source_before, theme);
         let current_lines = proposal
             .source_before
             .lines()
@@ -91,21 +99,21 @@ impl ProposalReview {
             .map(|(index, text)| {
                 let mut spans = vec![Span::styled(
                     format!("{:>number_width$}   ", index + 1),
-                    theme::muted(),
+                    theme.muted(),
                 )];
                 let colors = current_colors.get(index);
                 for (column, character) in text.chars().enumerate() {
                     let color = colors
                         .and_then(|line| line.get(column))
                         .copied()
-                        .unwrap_or(theme::TEXT);
+                        .unwrap_or(theme.foreground);
                     spans.push(Span::styled(
                         character.to_string(),
-                        Style::default().fg(color),
+                        Style::default().fg(theme.ink(color, theme.background)),
                     ));
                 }
 
-                Line::from(spans).style(theme::text())
+                Line::from(spans).style(theme.text())
             })
             .collect();
 
@@ -113,9 +121,21 @@ impl ProposalReview {
             edit: proposal.clone(),
             lines,
             current_lines,
+            theme,
             vertical_offset: 0,
             horizontal_offset: 0,
         }
+    }
+
+    pub fn apply_theme(&mut self, theme: &'static theme::Theme) {
+        if std::ptr::eq(self.theme, theme) {
+            return;
+        }
+
+        let styled = Self::styled(&self.edit, theme);
+        self.lines = styled.lines;
+        self.current_lines = styled.current_lines;
+        self.theme = theme;
     }
 
     pub fn scroll(&mut self, up: bool) {
@@ -210,7 +230,7 @@ mod tests {
         assert!(text.contains("▎"));
         for row in 1..=2 {
             for column in theme::PANEL_PADDING..80 - theme::PANEL_PADDING {
-                assert_eq!(buffer[(column, row)].bg, theme::BACKGROUND);
+                assert_eq!(buffer[(column, row)].bg, theme::TEXO.background);
             }
         }
 

@@ -69,7 +69,7 @@ fn api_key_flow_masks_secrets_and_persists_only_preferences_for_both_providers()
         );
         let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
         terminal
-            .draw(|frame| dialog.draw(frame, frame.area(), Default::default()))
+            .draw(|frame| dialog.draw(frame, frame.area(), Default::default(), &texo::theme::TEXO))
             .unwrap();
         let text: String = terminal
             .backend()
@@ -281,7 +281,7 @@ fn model_picker_scrolls_and_saves_the_selected_live_model() {
         .unwrap();
     let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
     terminal
-        .draw(|frame| dialog.draw(frame, frame.area(), Default::default()))
+        .draw(|frame| dialog.draw(frame, frame.area(), Default::default(), &texo::theme::TEXO))
         .unwrap();
     let text: String = terminal
         .backend()
@@ -317,7 +317,7 @@ fn long_model_choices_stay_aligned_with_their_click_rows() {
     let previous_selection = dialog.selection;
 
     terminal
-        .draw(|frame| dialog.draw(frame, frame.area(), Hover::at(pointer)))
+        .draw(|frame| dialog.draw(frame, frame.area(), Hover::at(pointer), &texo::theme::TEXO))
         .unwrap();
 
     let buffer = terminal.backend().buffer();
@@ -366,7 +366,7 @@ fn cancelling_and_tiny_terminals_are_safe() {
     for (width, height) in [(1, 1), (20, 5)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| dialog.draw(frame, frame.area(), Default::default()))
+            .draw(|frame| dialog.draw(frame, frame.area(), Default::default(), &texo::theme::TEXO))
             .unwrap();
     }
     assert!(saved.borrow().is_none());

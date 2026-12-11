@@ -63,6 +63,7 @@ test('clicking the import name field directs typing into that field', async () =
         await prefix(terminal, 'i');
         await terminal.getByText('Choose a .tex file').expect();
         await paste(terminal, source);
+        await terminal.waitIdle();
         await terminal.getByText('Imported resume').click();
         await replaceField(terminal, 'Mouse imported');
         await terminal.press('Enter');

@@ -13,13 +13,14 @@ use crate::{actions::Action, history};
 
 const MAX_WIDTH: u16 = 76;
 // Borders, legend, spacing, and three action rows surround the comparison.
+const CHANGE_MARKER_WIDTH: usize = 2;
 const CHROME_ROWS: u16 = 8;
 const MAX_HEIGHT: u16 = 26;
 const DIFF_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub(super) struct SaveConflict {
     disk_source: String,
-    comparison: Vec<Line<'static>>,
+    comparison: Vec<(ChangeTag, String)>,
     top: usize,
     left: u16,
     message: String,
@@ -67,22 +68,9 @@ impl SaveConflict {
             .diff_lines(disk.as_str(), draft);
         let mut comparison = Vec::new();
         for change in diff.iter_all_changes() {
-            let (marker, color) = match change.tag() {
-                ChangeTag::Delete => ("− ", theme::LAVENDER),
-                ChangeTag::Insert => ("+ ", theme::GREEN),
-                ChangeTag::Equal => ("  ", theme::TEXT),
-            };
-
-            let text = change.value().trim_end_matches('\n');
-            comparison.push(Line::styled(
-                format!("{marker}{text}"),
-                theme::dialog().fg(color),
-            ));
+            comparison.push((change.tag(), change.value().trim_end_matches('\n').into()));
             if change.missing_newline() {
-                comparison.push(Line::styled(
-                    format!("{marker}[No final newline]"),
-                    theme::muted(),
-                ));
+                comparison.push((change.tag(), "[No final newline]".into()));
             }
         }
 
@@ -99,7 +87,12 @@ impl SaveConflict {
         match key {
             KeyCode::Left => self.left = self.left.saturating_sub(1),
             KeyCode::Right => {
-                let width = self.comparison.iter().map(Line::width).max().unwrap_or(0);
+                let width = self
+                    .comparison
+                    .iter()
+                    .map(|(_, text)| Line::raw(text).width() + CHANGE_MARKER_WIDTH)
+                    .max()
+                    .unwrap_or(0);
                 let last = width.saturating_sub(usize::from(area.width));
                 self.left = self
                     .left
@@ -121,23 +114,23 @@ impl SaveConflict {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover) {
+    pub(super) fn draw(&self, frame: &mut Frame, hover: crate::hover::Hover, theme: &theme::Theme) {
         let layout = ConflictLayout::new(frame.area(), self.comparison.len());
         frame.render_widget(Clear, layout.area);
         frame.render_widget(
             Block::bordered()
                 .border_type(BorderType::Rounded)
                 .title(" Save conflict ")
-                .style(theme::dialog())
-                .border_style(theme::dialog_title()),
+                .style(theme.dialog())
+                .border_style(theme.dialog_title()),
             layout.area,
         );
 
         frame.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled("− On disk", theme::dialog().fg(theme::LAVENDER)),
+                Span::styled("− On disk", theme.on(theme.secondary, theme.elevated)),
                 Span::raw("     "),
-                Span::styled("+ Local draft", theme::dialog().fg(theme::GREEN)),
+                Span::styled("+ Local draft", theme.on(theme.success, theme.elevated)),
             ])),
             layout.legend,
         );
@@ -149,7 +142,15 @@ impl SaveConflict {
             .iter()
             .skip(top)
             .take(height)
-            .cloned()
+            .map(|(tag, text)| {
+                let (marker, color) = match tag {
+                    ChangeTag::Delete => ("− ", theme.secondary),
+                    ChangeTag::Insert => ("+ ", theme.success),
+                    ChangeTag::Equal => ("  ", theme.foreground),
+                };
+                let color = theme.ink(color, theme.elevated);
+                Line::styled(format!("{marker}{text}"), theme.dialog().fg(color))
+            })
             .collect();
         frame.render_widget(
             Paragraph::new(visible).scroll((0, self.left)),
@@ -157,15 +158,15 @@ impl SaveConflict {
         );
 
         frame.render_widget(
-            theme::shortcuts(&[("p", "Preserve draft in History")]),
+            theme.shortcuts(&[("p", "Preserve draft in History")]),
             layout.preserve,
         );
-        frame.render_widget(theme::shortcuts(&[("l", "Load from disk…")]), layout.reload);
-        hover.paint_shortcut(frame, layout.preserve);
-        hover.paint_shortcut(frame, layout.reload);
+        frame.render_widget(theme.shortcuts(&[("l", "Load from disk…")]), layout.reload);
+        hover.paint_shortcut(frame, layout.preserve, theme);
+        hover.paint_shortcut(frame, layout.reload, theme);
 
         let help = if self.message.is_empty() {
-            theme::shortcuts(&[("Arrows", "Scroll"), ("Esc", "Keep editing")])
+            theme.shortcuts(&[("Arrows", "Scroll"), ("Esc", "Keep editing")])
         } else {
             Line::from(self.message.as_str())
         };

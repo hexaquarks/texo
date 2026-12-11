@@ -47,7 +47,12 @@ pub struct ProjectDialog {
 }
 
 impl ProjectDialog {
-    pub fn new(action: Action, active: Option<&Project>, loose: Option<&Path>) -> Self {
+    pub fn new(
+        action: Action,
+        active: Option<&Project>,
+        loose: Option<&Path>,
+        theme: &theme::Theme,
+    ) -> Self {
         let name = match action {
             Action::RenameResume => active
                 .map(|project| project.manifest.name.clone())
@@ -66,9 +71,9 @@ impl ProjectDialog {
         ]);
         for input in [&mut name, &mut source] {
             crate::terminal::move_to_input_end(input);
-            input.set_style(theme::dialog());
-            input.set_cursor_line_style(theme::dialog());
-            input.set_selection_style(theme::dialog().bg(theme::SELECTION));
+            input.set_style(theme.dialog());
+            input.set_cursor_line_style(theme.dialog());
+            input.set_selection_style(theme.dialog().bg(theme.selection));
         }
 
         let mut completion = PathCompletion::default();
@@ -417,11 +422,17 @@ impl ProjectDialog {
         self.completion.refresh(PathField::Import, &self.source);
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, preview: &Preview, hover: crate::hover::Hover) {
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame,
+        preview: &Preview,
+        hover: crate::hover::Hover,
+        theme: &theme::Theme,
+    ) {
         if self.focus == Control::Templates
             && let Some(gallery) = &mut self.gallery
         {
-            gallery.draw(frame, preview, hover);
+            gallery.draw(frame, preview, hover, theme);
             return;
         }
 
@@ -442,6 +453,7 @@ impl ProjectDialog {
                 frame,
                 title,
                 &[("Tab", "move"), ("Enter", "activate"), ("Esc", "templates")],
+                theme,
             );
             format!("Template · {}", template.name).into()
         } else {
@@ -451,6 +463,7 @@ impl ProjectDialog {
                 title,
                 self.focus == Control::Source,
                 field_hover,
+                theme,
             );
 
             if matches!(self.action, Action::ImportResume) {
@@ -460,7 +473,7 @@ impl ProjectDialog {
             }
         };
         frame.render_widget(
-            Paragraph::new(intro.as_ref()).style(theme::muted()),
+            Paragraph::new(intro.as_ref()).style(theme.muted()),
             layout.row(0, 1),
         );
 
@@ -475,7 +488,7 @@ impl ProjectDialog {
                 .map(|path| ListItem::new(path.display().to_string()));
             frame.render_stateful_widget(
                 List::new(items)
-                    .highlight_style(theme::dialog().bg(theme::SELECTION))
+                    .highlight_style(theme.dialog().bg(theme.selection))
                     .highlight_symbol("› "),
                 layout.row(3, 8),
                 &mut self.selection,
@@ -485,11 +498,12 @@ impl ProjectDialog {
                 layout.row(3, 8),
                 self.selection.offset(),
                 plan.candidates.len(),
+                theme,
             );
             if !plan.is_converted_pdf() {
                 frame.render_widget(
                     Paragraph::new("Supporting files are copied; originals stay untouched.")
-                        .style(theme::muted()),
+                        .style(theme.muted()),
                     layout.row(11, 2),
                 );
             }
@@ -516,7 +530,7 @@ impl ProjectDialog {
             };
             if let Some(note) = note {
                 frame.render_widget(
-                    Paragraph::new(note).style(theme::muted()),
+                    Paragraph::new(note).style(theme.muted()),
                     layout.row(4 + self.loss_rows(), 1),
                 );
             }
@@ -532,6 +546,8 @@ impl ProjectDialog {
                     layout.row(3, 3),
                     &self.source,
                     self.focus == Control::Source,
+                    field_hover.contains(layout.row(3, 3)),
+                    theme,
                 );
                 frame.render_widget(Paragraph::new("Resume name"), layout.row(7, 1));
                 field(
@@ -539,10 +555,11 @@ impl ProjectDialog {
                     layout.row(8, 3),
                     &self.name,
                     self.focus == Control::Name,
+                    field_hover.contains(layout.row(8, 3)),
+                    theme,
                 );
-                field_hover.paint_each(frame, [layout.row(3, 3), layout.row(8, 3)]);
                 frame.render_widget(
-                    Paragraph::new("Review the files before copying.").style(theme::muted()),
+                    Paragraph::new("Review the files before copying.").style(theme.muted()),
                     layout.row(11, 1),
                 );
             } else {
@@ -551,8 +568,9 @@ impl ProjectDialog {
                     layout.row(3, 3),
                     &self.name,
                     self.focus == Control::Name,
+                    field_hover.contains(layout.row(3, 3)),
+                    theme,
                 );
-                field_hover.paint(frame, layout.row(3, 3));
                 let note = if matches!(self.action, Action::DuplicateResume) {
                     "Copies the working copy and supporting files into a new resume."
                 } else {
@@ -561,7 +579,7 @@ impl ProjectDialog {
                 frame.render_widget(
                     Paragraph::new(note)
                         .wrap(Wrap { trim: false })
-                        .style(theme::muted()),
+                        .style(theme.muted()),
                     layout.row(7, 3),
                 );
             }
@@ -569,7 +587,7 @@ impl ProjectDialog {
         if !self.error.is_empty() {
             frame.render_widget(
                 Paragraph::new(self.error.as_str())
-                    .style(theme::dialog().fg(theme::ERROR))
+                    .style(theme.on(theme.error, theme.elevated))
                     .wrap(Wrap { trim: false }),
                 layout.row(self.content_rows() - 2, 2),
             );
@@ -586,9 +604,10 @@ impl ProjectDialog {
             focus,
             matches!(self.action, Action::DeleteResume)
                 || (matches!(self.action, Action::ReloadSource) && !self.losses.is_empty()),
+            theme,
         );
         let [cancel, submit] = layout.buttons;
-        hover.paint(frame, cancel);
-        field_hover.paint(frame, submit);
+        hover.paint(frame, cancel, theme);
+        field_hover.paint(frame, submit, theme);
     }
 }

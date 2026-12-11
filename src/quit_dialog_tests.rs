@@ -234,13 +234,13 @@ fn long_quit_lists_scroll_without_hiding_the_confirmation_buttons() -> anyhow::R
     let mut dialog = QuitDialog::new(losses);
     let screen = Rect::new(0, 0, 60, 18);
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height))?;
-    terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+    terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
     assert!(dialog.max_scroll(screen) > 0);
 
     for _ in 0..RESUME_COUNT {
         dialog.handle(key(KeyCode::PageDown), screen);
     }
-    terminal.draw(|frame| dialog.draw(frame, Default::default()))?;
+    terminal.draw(|frame| dialog.draw(frame, Default::default(), &texo::theme::TEXO))?;
     let visible: String = terminal
         .backend()
         .buffer()
