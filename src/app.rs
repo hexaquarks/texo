@@ -157,7 +157,7 @@ impl App {
     fn theme(&self) -> &'static Theme {
         self.settings
             .as_ref()
-            .map_or(self.saved_theme, |dialog| dialog.theme)
+            .map_or(self.saved_theme, SettingsDialog::preview_theme)
             .palette()
     }
 
