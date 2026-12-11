@@ -1,18 +1,18 @@
-import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ARTIFACTS, createResume, prefix, withTexo } from './helpers.mjs';
 
-test('prefix keeps the footer stable and opens a scrollable shortcut list', async () => {
+test('prefix shows its footer indicator and opens a scrollable shortcut list', async () => {
     await withTexo('shortcut-help', async ({ terminal }) => {
         await createResume(terminal, 'Shortcuts');
         await terminal.getByText('Ctrl-x ?').expect();
-        const footer = (await terminal.text()).trimEnd().split('\n').at(-1);
         await terminal.press('Ctrl+x');
-        await terminal.waitIdle();
-        assert.equal((await terminal.text()).trimEnd().split('\n').at(-1), footer);
+        await terminal.getByText('PREFIX', { whitespace: 'exact' }).expect();
+        await terminal.getByText('Hide tree').expect();
+        await terminal.getByText('Ctrl-x ?').expect();
 
         await terminal.press('?');
+        await terminal.getByText('PREFIX', { whitespace: 'exact' }).expect({ not: true });
         await terminal.getByText('Prefix: Ctrl-x').expect();
         await terminal.getByText('Zoom pane').expect();
         await terminal.screenshot(join(ARTIFACTS, 'shortcut-help.png'));

@@ -308,7 +308,7 @@ mod tests {
             if let Some(expected) = expected_indicator {
                 let armed_text: String = armed.iter().map(|cell| cell.symbol()).collect();
                 assert!(armed_text.starts_with(expected), "{width}: {armed_text}");
-                assert_eq!(armed[0].bg, theme::ACCENT);
+                assert_eq!(armed[0].bg, texo::theme::TEXO.primary);
 
                 let before_text: String = before.iter().map(|cell| cell.symbol()).collect();
                 let help = before_text.find("Ctrl-x ?").expect("visible shortcut help");

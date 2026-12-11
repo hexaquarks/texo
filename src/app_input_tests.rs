@@ -2896,7 +2896,7 @@ fn armed_prefix_is_highlighted_at_the_left_of_the_wide_and_compact_footer() -> a
         let armed = terminal.backend().buffer();
         let footer: String = (0..width).map(|x| armed[(x, row)].symbol()).collect();
         assert!(footer.starts_with(" PREFIX "), "{footer}");
-        assert_eq!(armed[(1, row)].bg, texo::theme::ACCENT);
+        assert_eq!(armed[(1, row)].bg, texo::theme::TEXO.primary);
         assert!(footer.contains("Alt-a t  Hide tree"), "{footer}");
 
         app.handle_event(escape, area);

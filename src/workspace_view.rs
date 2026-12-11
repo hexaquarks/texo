@@ -297,7 +297,7 @@ impl App {
         if prefix_armed
             && !self.overlay_open()
             && !self.session.assistant.login_open()
-            && let Some(label) = prefix_indicator(available)
+            && let Some(label) = prefix_indicator(available, theme)
         {
             let indicator = FooterItem {
                 line: Line::from(label),
@@ -946,11 +946,11 @@ fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool, theme: &theme:
 
 const FOOTER_GAP: u16 = 2;
 
-fn prefix_indicator(available: u16) -> Option<Span<'static>> {
+fn prefix_indicator(available: u16, theme: &theme::Theme) -> Option<Span<'static>> {
     const LABEL: &str = "PREFIX";
 
-    let highlight = theme::text().fg(theme::BACKGROUND).bg(theme::ACCENT).bold();
-    let padded = theme::keycap(LABEL).style(highlight);
+    let highlight = theme.filled(theme.primary).bold();
+    let padded = theme.keycap(LABEL).style(highlight);
     let available = usize::from(available);
 
     // Preserve the existing controls at widths that leave little room for the indicator.
