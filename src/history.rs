@@ -325,18 +325,25 @@ pub fn save(
 }
 
 fn publish_source(document: &Path, source: &str, expected: Option<&str>) -> Result<()> {
-    let mut temporary = tempfile::NamedTempFile::new_in(document.parent().unwrap())?;
+    // Resolve symlinks first, since persisting onto a link would replace the link itself.
+    let target = match expected {
+        Some(_) => document
+            .canonicalize()
+            .context("Could not locate the TeX document")?,
+        None => document.to_path_buf(),
+    };
+    let mut temporary = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
     temporary.write_all(source.as_bytes())?;
     temporary.as_file().sync_all()?;
 
-    read_expected_source(document, expected)?;
+    read_expected_source(&target, expected)?;
     if expected.is_some() {
         temporary
-            .persist(document)
+            .persist(&target)
             .context("Could not save the TeX document")?;
     } else {
         temporary
-            .persist_noclobber(document)
+            .persist_noclobber(&target)
             .context("Source appeared while saving; nothing was overwritten")?;
     }
     Ok(())
@@ -412,6 +419,25 @@ mod tests {
         assert_ne!(entries[0].id, entries[1].id);
         assert_eq!(revisions(&document)?.len(), 2);
         assert_eq!(revisions(&document)?[1].id, entries[1].id);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_symlink_updates_its_target() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let repository = directory.path().join("repository");
+        fs::create_dir(&repository)?;
+        let target = repository.join("main.tex");
+        let link = directory.path().join("main.tex");
+        fs::write(&target, "Initial")?;
+        std::os::unix::fs::symlink(&target, &link)?;
+
+        save(&link, Some("Initial"), "Edited", RevisionKind::Save, None)?;
+
+        assert!(fs::symlink_metadata(&link)?.file_type().is_symlink());
+        assert_eq!(fs::read_to_string(&target)?, "Edited");
+        assert_eq!(revisions(&link)?.last().unwrap().source, "Edited");
         Ok(())
     }
 
