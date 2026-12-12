@@ -511,7 +511,7 @@ fn write_span<'a>(
 
 fn message_marker(kind: MessageKind, theme: &theme::Theme) -> (&'static str, Style) {
     match kind {
-        MessageKind::User => (" > ", Style::new()),
+        MessageKind::User => (" › ", Style::new()),
         MessageKind::Reply => (
             " • ",
             Style::new().fg(theme.ink(theme.success, theme.background)),

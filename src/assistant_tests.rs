@@ -172,12 +172,28 @@ fn transcript_uses_prompt_markers_and_compact_plain_responses() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     let rendered: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(rendered.contains("> Shorten my bullets."));
+    assert!(rendered.contains("› Shorten my bullets."));
     assert!(rendered.contains("• Tighter wording."));
     assert!(rendered.contains("Facts preserved."));
     assert_eq!(buffer[(59, 0)].bg, texo::theme::TEXO.elevated);
     assert_eq!(buffer[(59, 3)].bg, texo::theme::TEXO.background);
     assert!(!rendered.contains("◉"));
+}
+
+#[test]
+fn request_activity_shows_whole_seconds_and_keeps_cancel_visible_in_narrow_chats() {
+    use super::chat_view::request_activity;
+    use std::time::Duration;
+
+    let initial = request_activity(Duration::ZERO, 40, &theme::TEXO);
+    assert!(initial.to_string().contains("Working (0s)"));
+
+    let elapsed = Duration::from_millis(26_999);
+    let full = request_activity(elapsed, 40, &theme::TEXO);
+    assert_eq!(full.to_string(), " ◦ Working (26s)   Esc  cancel");
+
+    let narrow = request_activity(elapsed, 22, &theme::TEXO);
+    assert_eq!(narrow.to_string(), " ◦ 26s   Esc  cancel");
 }
 
 #[test]
@@ -192,7 +208,7 @@ fn request_states_render_distinct_markers_in_the_same_column() {
     assert_chat_marker(
         &mut assistant,
         &mut terminal,
-        "◦ Waiting for reply",
+        "◦ Working (",
         theme::TEXO.subdued,
     );
 
@@ -243,7 +259,7 @@ fn request_states_render_distinct_markers_in_the_same_column() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(!rendered.contains("Waiting for reply"));
+    assert!(!rendered.contains("Working ("));
 }
 
 fn assert_chat_marker(
