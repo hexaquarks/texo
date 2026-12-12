@@ -124,7 +124,15 @@ fn openai_astra_replays_hosted_open_page_and_local_tool_output_then_shows_native
 
 #[test]
 fn claude_replays_two_pauses_and_mixed_web_and_local_results_before_returning_sources() {
-    let profile = Profile::new(Provider::Anthropic);
+    let profile = Profile {
+        model: "claude-fable-5-2".into(),
+        ..Profile::new(Provider::Anthropic)
+    };
+    let thinking = json!({
+        "type": "thinking",
+        "thinking": "",
+        "signature": "opaque-signature"
+    });
     let search = json!({
         "type": "server_tool_use",
         "id": "srvtoolu_search",
@@ -164,9 +172,18 @@ fn claude_replays_two_pauses_and_mixed_web_and_local_results_before_returning_so
         "input": {}
     });
     let responses = vec![
-        ok(json!({"stop_reason": "pause_turn", "content": [search]})),
-        ok(json!({"stop_reason": "pause_turn", "content": [search_result]})),
-        ok(json!({"stop_reason": "tool_use", "content": [fetch, local_read]})),
+        ok(json!({
+            "stop_reason": "pause_turn",
+            "content": [thinking, search]
+        })),
+        ok(json!({
+            "stop_reason": "pause_turn",
+            "content": [search_result]
+        })),
+        ok(json!({
+            "stop_reason": "tool_use",
+            "content": [fetch, local_read]
+        })),
     ];
     let tools = [read_resume_tool()];
     let context = TurnContext {
@@ -180,6 +197,8 @@ fn claude_replays_two_pauses_and_mixed_web_and_local_results_before_returning_so
     let first_resume = request_body(&wire[1]);
     let second_resume = request_body(&wire[2]);
 
+    assert_eq!(initial["model"], "claude-fable-5-2");
+    assert!(initial.get("tool_choice").is_none());
     assert!(initial.get("output_config").is_none());
     assert_eq!(initial["tools"][0]["type"], "web_search_20250305");
     assert_eq!(initial["tools"][1]["type"], "web_fetch_20250910");
@@ -188,19 +207,26 @@ fn claude_replays_two_pauses_and_mixed_web_and_local_results_before_returning_so
         initial["tools"][1]["url_sources"]["client_tool_results"]["type"],
         "none"
     );
+
     assert_eq!(initial["tools"], first_resume["tools"]);
     assert_eq!(initial["tools"], second_resume["tools"]);
-    assert_eq!(first_resume["messages"][1]["content"], json!([search]));
+    assert_eq!(
+        first_resume["messages"][1]["content"],
+        json!([thinking, search])
+    );
     assert_eq!(
         second_resume["messages"][1]["content"],
-        json!([search, search_result])
+        json!([thinking, search, search_result])
     );
 
-    let exchange = local_exchange(turn.unwrap());
+    let mut exchange = local_exchange(turn.unwrap());
+    exchange.completion_feedback = Some("Compile the draft before finishing".into());
+
     assert_eq!(
         exchange.continuation,
-        json!([search, search_result, fetch, local_read])
+        json!([thinking, search, search_result, fetch, local_read])
     );
+
     let context = TurnContext {
         history: &[exchange],
         ..context
@@ -251,10 +277,12 @@ fn claude_replays_two_pauses_and_mixed_web_and_local_results_before_returning_so
     let (turn, wire) = mock_turn_sequence(&profile, vec![ok(response)], &context);
     let continued = request_body(&wire[0]);
 
+    assert_eq!(continued["system"], initial["system"]);
     assert_eq!(continued["tools"], initial["tools"]);
+    assert_eq!(continued["messages"][0], initial["messages"][0]);
     assert_eq!(
         continued["messages"][1]["content"],
-        json!([search, search_result, fetch, local_read])
+        json!([thinking, search, search_result, fetch, local_read])
     );
     assert_eq!(continued["messages"][2]["role"], "user");
     assert_eq!(
@@ -264,6 +292,10 @@ fn claude_replays_two_pauses_and_mixed_web_and_local_results_before_returning_so
     assert_eq!(
         continued["messages"][2]["content"][0]["tool_use_id"],
         "call_resume"
+    );
+    assert_eq!(
+        continued["messages"][2]["content"][1],
+        json!({"type": "text", "text": "Compile the draft before finishing"})
     );
 
     let reply = completed_reply(turn.unwrap());
@@ -378,6 +410,7 @@ fn local_exchange(turn: AgentTurn) -> ToolExchange {
         }],
         calls,
         continuation,
+        completion_feedback: None,
     }
 }
 

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashSet,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -43,22 +44,15 @@ pub fn run(
     let mut definitions = tools.definitions();
     definitions.push(clarification_tool());
 
-    let mut history = Vec::new();
+    let mut history: Vec<ToolExchange> = Vec::new();
     let mut call_ids = HashSet::new();
-    let mut completion_error: Option<anyhow::Error> = None;
+    let mut completion_error = None;
+    let mut initial_prompt = Cow::Borrowed(prompt);
 
     for round in 1..=MAX_AGENT_TURNS {
         ensure!(!cancelled.load(Ordering::Relaxed), "Assistant cancelled");
 
-        let recovery_prompt = completion_error.as_ref().map(|error| {
-            format!(
-                "{prompt}\n\nTexo rejected the previous final reply: {error}. \
-                 Continue from the existing tools and results. Complete any missing steps, \
-                 or call ask_user if you need information from the user."
-            )
-        });
-        let turn_prompt = recovery_prompt.as_deref().unwrap_or(prompt);
-        let context_bytes = turn_prompt.len()
+        let context_bytes = initial_prompt.len()
             + serde_json::to_vec(&history)?.len()
             + serde_json::to_vec(&definitions)?.len();
         ensure!(
@@ -66,7 +60,7 @@ pub fn run(
             "Agent context limit reached. No edit was applied"
         );
 
-        let turn = next_turn(turn_prompt, &definitions, &history, cancelled)?;
+        let turn = next_turn(&initial_prompt, &definitions, &history, cancelled)?;
         ensure!(!cancelled.load(Ordering::Relaxed), "Assistant cancelled");
 
         match turn {
@@ -74,10 +68,22 @@ pub fn run(
                 let completion = finish_turn(tools, reply, history.last());
                 ensure!(!cancelled.load(Ordering::Relaxed), "Assistant cancelled");
 
-                match completion {
+                let error = match completion {
                     Ok(reply) => return Ok(reply),
-                    Err(error) => completion_error = Some(error),
+                    Err(error) => error,
+                };
+
+                let feedback = completion_feedback(&error);
+
+                // Claude binds thinking blocks to all earlier messages. Once a tool
+                // has run, keep the prompt fixed and replay feedback after its results.
+                if let Some(exchange) = history.last_mut() {
+                    exchange.completion_feedback = Some(feedback);
+                } else {
+                    initial_prompt = Cow::Owned(format!("{prompt}\n\n{feedback}"));
                 }
+
+                completion_error = Some(error);
             }
             AgentTurn::Tools {
                 calls,
@@ -116,6 +122,7 @@ pub fn run(
                     calls,
                     continuation,
                     results,
+                    completion_feedback: None,
                 });
             }
         }
@@ -126,6 +133,14 @@ pub fn run(
     }
 
     bail!("Agent turn limit reached. No edit was applied")
+}
+
+fn completion_feedback(error: &anyhow::Error) -> String {
+    format!(
+        "Texo rejected the previous final reply: {error}. \
+         Continue from the existing tools and results. Complete any missing steps, \
+         or call ask_user if you need information from the user."
+    )
 }
 
 fn finish_turn(
@@ -273,12 +288,20 @@ mod tests {
                     1 => ("propose_edit", json!({"tex": staged})),
                     2 => return Ok(complete()),
                     3 => {
-                        assert!(prompt.contains("Compile the staged draft successfully"));
+                        assert_eq!(prompt, "Revise the resume");
                         assert_eq!(history.len(), 1);
+
+                        let feedback = history[0].completion_feedback.as_deref().unwrap();
+                        assert!(feedback.contains("Compile the staged draft successfully"));
+
                         ("read_resume", json!({}))
                     }
                     4 => {
+                        assert_eq!(prompt, "Revise the resume");
+                        assert!(history[0].completion_feedback.is_some());
+                        assert!(history[1].completion_feedback.is_none());
                         assert_eq!(history[1].results[0].output["tex"], staged);
+
                         (ASK_USER, json!({"question": "Which dates should I use?"}))
                     }
                     _ => unreachable!("Unexpected provider round"),
@@ -378,6 +401,7 @@ mod tests {
             &AtomicBool::new(false),
             |prompt, _, history, _| {
                 round += 1;
+
                 match round {
                     1 => Ok(calls("failed", "check", false)),
                     2 | 4 => Ok(AgentTurn::Complete(AssistantReply {
@@ -385,8 +409,12 @@ mod tests {
                         proposed_tex: Some("validated draft".into()),
                     })),
                     3 => {
-                        assert!(prompt.contains("Resolve the latest tool failure"));
+                        assert_eq!(prompt, "task");
+
+                        let feedback = history[0].completion_feedback.as_deref().unwrap();
+                        assert!(feedback.contains("Resolve the latest tool failure"));
                         assert!(history[0].results[0].is_error);
+
                         Ok(calls("repaired", "check", true))
                     }
                     _ => unreachable!("Unexpected provider round"),

@@ -195,6 +195,7 @@ fn native_tool_calls_and_results_round_trip_for_both_providers() {
         let history = vec![ToolExchange {
             calls,
             continuation,
+            completion_feedback: Some("Compile the draft before finishing".into()),
             results: vec![crate::tools::ToolResult {
                 id: "call1".into(),
                 is_error: false,
@@ -227,6 +228,7 @@ fn native_tool_calls_and_results_round_trip_for_both_providers() {
         };
         assert_eq!(reply.reply, "Done");
         assert!(wire.contains("unsaved source"));
+        assert!(wire.contains("Compile the draft before finishing"));
         assert!(wire.contains("call1"));
         assert!(wire.contains(if provider == Provider::OpenAi {
             "function_call_output"
