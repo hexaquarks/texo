@@ -10,12 +10,22 @@ permissions:
 
 jobs:
   test:
-    name: Compiler and sandbox (${{ matrix.runner }})
+    name: Compiler and sandbox (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15-intel, macos-15]
-    runs-on: ${{ matrix.runner }}
+        include:
+          - target: x86_64-apple-darwin
+            coverage_flag: macos-15-intel
+            # The sandbox blocks Rosetta's runtime when launching bash and cat.
+            # Both native macOS compatibility jobs run these probes.
+            test_filters: --skip sandbox::tests::sandbox_
+          - target: aarch64-apple-darwin
+            coverage_flag: macos-15
+
+    # Homebrew stopped producing Intel bottles. Run Intel tests under Rosetta
+    # with native compiler tools, and keep the compatibility job on Intel hardware.
+    runs-on: macos-15
     timeout-minutes: 30
     permissions:
       contents: read
@@ -27,6 +37,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, llvm-tools-preview
+          targets: ${{ matrix.target }}
 
       - name: Install coverage tool
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -51,18 +62,20 @@ jobs:
         # Measure raster zoom latency separately from instrumented tests on shared runners.
         run: >-
           cargo llvm-cov --locked --all-targets --lcov
+          --target ${{ matrix.target }}
           --output-path target/lcov.info
           -- --include-ignored --test-threads=1
           --skip live_dummy_edit_latency
           --skip live_agent_latency_comparison
           --skip high_resolution_zoom_prepares_within_interactive_budget
+          ${{ matrix.test_filters }}
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
           use_oidc: true
           files: target/lcov.info
-          flags: ${{ matrix.runner }}
+          flags: ${{ matrix.coverage_flag }}
           disable_search: true
           fail_ci_if_error: true
 
