@@ -106,9 +106,13 @@ def run_smoke_tests():
 
     with subtest("settings overlay and tree toggle"):
         prefix("s")
-        wait_for_text("Settings")
-        wait_for_text("Apply changes")
+
+        # Settings also appears in the footer, and OCR can miss the highlighted
+        # Apply button. Check two plain labels unique to the open dialog.
+        wait_for_text("Prefix key")
+        wait_for_text("Open config")
         screenshot("settings")
+
         key("Escape")
         wait_for_text("PDF current")
 
