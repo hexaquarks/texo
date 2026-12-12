@@ -35,6 +35,8 @@ pub struct ToolExchange {
     pub calls: Vec<ToolCall>,
     pub continuation: Value,
     pub results: Vec<ToolResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion_feedback: Option<String>,
 }
 
 /// Implementations expose only explicitly supported operations, never arbitrary shell commands.

@@ -132,6 +132,10 @@ fn openai_payload(profile: &Profile, context: &TurnContext<'_>) -> Value {
                 "output": json!(result).to_string(),
             }));
         }
+
+        if let Some(feedback) = &exchange.completion_feedback {
+            input.push(json!({"role": "user", "content": feedback}));
+        }
     }
 
     let mut tools: Vec<_> = context
@@ -191,7 +195,7 @@ fn anthropic_payload(profile: &Profile, context: &TurnContext<'_>) -> Value {
     for exchange in context.history {
         messages.push(json!({"role": "assistant", "content": exchange.continuation}));
 
-        let results: Vec<_> = exchange
+        let mut results: Vec<_> = exchange
             .results
             .iter()
             .map(|result| {
@@ -203,6 +207,10 @@ fn anthropic_payload(profile: &Profile, context: &TurnContext<'_>) -> Value {
                 })
             })
             .collect();
+
+        if let Some(feedback) = &exchange.completion_feedback {
+            results.push(json!({"type": "text", "text": feedback}));
+        }
 
         messages.push(json!({"role": "user", "content": results}));
     }
