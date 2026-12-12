@@ -7,6 +7,42 @@ const README: &str = "https://github.com/rust-lang/rust/blob/main/README.md";
 const PROMPT: &str = "Read the public Rust README and explain what it confirms about licensing.";
 
 #[test]
+fn curated_openai_models_and_saved_gpt_5_4_profiles_keep_web_and_document_tools() {
+    let tools = [read_resume_tool()];
+    let context = TurnContext {
+        prompt: PROMPT,
+        tools: &tools,
+        history: &[],
+    };
+
+    let reply = json!({"reply": "Done", "proposed_tex": null});
+    let response = json!({
+        "status": "completed",
+        "output": [{
+            "type": "message",
+            "content": [{"type": "output_text", "text": reply.to_string()}]
+        }]
+    });
+
+    let picker_models = supported_models(Provider::OpenAi);
+    for model in picker_models.iter().copied().chain(["gpt-5.4"]) {
+        let profile = Profile {
+            model: model.into(),
+            ..Profile::new(Provider::OpenAi)
+        };
+        let (turn, wire) = mock_turn_sequence(&profile, vec![ok(response.clone())], &context);
+        let body = request_body(&wire[0]);
+
+        assert_eq!(completed_reply(turn.unwrap()).reply, "Done");
+        assert_eq!(body["model"], model);
+        assert_eq!(body["reasoning"]["effort"], "low");
+        assert_eq!(body["text"]["format"]["type"], "json_schema");
+        assert_eq!(body["tools"][0]["name"], "read_resume");
+        assert_eq!(body["tools"][1]["type"], "web_search");
+    }
+}
+
+#[test]
 fn openai_astra_replays_hosted_open_page_and_local_tool_output_then_shows_native_citations() {
     let profile = Profile {
         model: "gpt-6-astra".into(),

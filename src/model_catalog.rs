@@ -101,19 +101,24 @@ async fn fetch_models(
 // Keep the picker focused on established general-purpose releases, not snapshots or aliases.
 // Sources: developers.openai.com/api/docs/models/all and platform.claude.com/docs/en/models/overview.
 const OPENAI_MODELS: &[&str] = &[
+    "gpt-6.3-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6-luna",
+    "gpt-6.2-astra",
     "gpt-6.1-sol",
     "gpt-6-astra",
-    "gpt-6-luna",
     "gpt-6-sol",
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
 ];
 const ANTHROPIC_MODELS: &[&str] = &[
-    "claude-fable-5-1",
+    "claude-fable-5-2",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
+    "claude-fable-5-1",
 ];
 
 pub fn supported_models(provider: Provider) -> &'static [&'static str] {

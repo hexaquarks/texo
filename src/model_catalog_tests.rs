@@ -53,21 +53,35 @@ fn mock_catalog(
 
 #[test]
 fn catalog_fetches_only_available_curated_models_in_recommended_order() {
-    let (models, requests) = mock_catalog(
-        Provider::OpenAi,
-        vec![(
-            "200 OK",
-            json!({"data":[
-                {"id":"gpt-6.1-sol", "created":30}, {"id":"gpt-5.6-sol", "created":10},
-                {"id":"gpt-6-luna", "created":20}, {"id":"gpt-image-new", "created":40},
-                {"id":"text-embedding-new", "created":50}, {"id":"gpt-6.1-sol", "created":30}
-            ]}),
-        )],
-    );
+    let page = json!({
+        "data": [
+            {"id": "gpt-6.1-sol"},
+            {"id": "gpt-5.6-sol"},
+            {"id": "gpt-6-luna"},
+            {"id": "gpt-6.2-astra"},
+            {"id": "gpt-image-new"},
+            {"id": "text-embedding-new"},
+            {"id": "gpt-6.1-terra"},
+            {"id": "gpt-6.3-astra"},
+            {"id": "gpt-6.2-sol"},
+            {"id": "gpt-6.3-astra"}
+        ]
+    });
+    let (models, requests) = mock_catalog(Provider::OpenAi, vec![("200 OK", page)]);
+
     assert_eq!(
         models.unwrap(),
-        ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-sol"]
+        [
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+            "gpt-6.2-astra",
+            "gpt-6.1-sol",
+            "gpt-5.6-sol"
+        ]
     );
+
     assert!(requests[0].starts_with("GET /v1/models "));
     assert!(requests[0].contains("authorization: Bearer catalog-secret"));
     assert!(!requests[0].contains("x-api-key"));
@@ -75,27 +89,40 @@ fn catalog_fetches_only_available_curated_models_in_recommended_order() {
 
 #[test]
 fn anthropic_catalog_follows_pagination_and_keeps_credentials_provider_specific() {
+    let first_page = json!({
+        "data": [
+            {"id": "claude-mythos-5-2"},
+            {"id": "claude-fable-5-1"},
+            {"id": "claude-sonnet-5-5"}
+        ],
+        "has_more": true,
+        "last_id": "claude-sonnet-5-5"
+    });
+    let second_page = json!({
+        "data": [
+            {"id": "claude-opus-5-5"},
+            {"id": "claude-fable-5-2"},
+            {"id": "claude-haiku-5-5"}
+        ],
+        "has_more": false
+    });
+
     let (models, requests) = mock_catalog(
         Provider::Anthropic,
-        vec![
-            (
-                "200 OK",
-                json!({
-                    "data": [{
-                        "id": "claude-sonnet-5-5",
-                        "created_at": "2025-01-01T00:00:00Z"
-                    }],
-                    "has_more": true,
-                    "last_id": "claude-sonnet-5-5"
-                }),
-            ),
-            (
-                "200 OK",
-                json!({"data":[{"id":"claude-opus-5-5", "created_at":"2026-01-01T00:00:00Z"}], "has_more":false}),
-            ),
-        ],
+        vec![("200 OK", first_page), ("200 OK", second_page)],
     );
-    assert_eq!(models.unwrap(), ["claude-opus-5-5", "claude-sonnet-5-5"]);
+
+    assert_eq!(
+        models.unwrap(),
+        [
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-1"
+        ]
+    );
+
     assert!(requests[1].contains("after_id=claude-sonnet-5-5"));
     assert!(requests[0].contains("x-api-key: catalog-secret"));
     assert!(!requests[0].contains("authorization:"));
@@ -137,9 +164,10 @@ fn curated_picker_excludes_aliases_snapshots_and_specialist_models() {
         ]
         .map(str::to_owned),
     );
+
     let models = curated_models(Provider::OpenAi, &available);
     assert_eq!(models, OPENAI_MODELS);
-    assert_eq!(models.len(), 7);
+    assert_eq!(supported_models(Provider::Codex), OPENAI_MODELS);
     assert_eq!(
         curated_models(Provider::OpenAi, &["gpt-6-luna".into()]),
         ["gpt-6-luna"]
