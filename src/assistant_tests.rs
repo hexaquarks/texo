@@ -172,7 +172,7 @@ fn transcript_uses_prompt_markers_and_compact_plain_responses() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     let rendered: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(rendered.contains("> Shorten my bullets."));
+    assert!(rendered.contains("› Shorten my bullets."));
     assert!(rendered.contains("• Tighter wording."));
     assert!(rendered.contains("Facts preserved."));
     assert_eq!(buffer[(59, 0)].bg, texo::theme::TEXO.elevated);
