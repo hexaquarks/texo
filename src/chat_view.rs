@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -41,6 +43,29 @@ fn maximize_hint(maximized: bool, prefix: &str, theme: &theme::Theme) -> Line<'s
     let action = if maximized { "Restore" } else { "Maximize" };
 
     theme.shortcuts(&[(&shortcut, action)])
+}
+
+pub(super) fn request_activity(
+    elapsed: Duration,
+    width: u16,
+    theme: &theme::Theme,
+) -> Line<'static> {
+    let available = usize::from(width);
+    let marker = pending_marker(theme);
+    let cancel = theme.shortcuts(&[("Esc", "cancel")]);
+
+    let seconds = elapsed.as_secs();
+    let mut status = format!("Working ({seconds}s)  ");
+    if marker.width() + status.len() + cancel.width() > available {
+        status = format!("{seconds}s  ");
+    }
+
+    let mut label = Line::from(vec![marker, Span::styled(status, theme.muted())]);
+    if label.width() + cancel.width() <= available {
+        label.extend(cancel.spans);
+    }
+
+    label
 }
 
 impl Assistant {
@@ -405,13 +430,8 @@ impl Assistant {
     }
 
     fn draw_activity(&self, frame: &mut Frame, area: Rect, focused: bool, theme: &theme::Theme) {
-        if self.is_running() {
-            let mut label = Line::from(vec![
-                pending_marker(theme),
-                Span::styled("Waiting for reply  ", theme.muted()),
-            ]);
-            label.extend(theme.shortcuts(&[("Esc", "cancel")]).spans);
-
+        if let Some(job) = &self.job {
+            let label = request_activity(job.elapsed(), area.width, theme);
             frame.render_widget(
                 Paragraph::new(label),
                 area.inner(Margin::new(0, REQUEST_VERTICAL_PADDING)),

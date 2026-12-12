@@ -87,6 +87,7 @@ impl CompletedTask {
 }
 
 pub struct AssistantJob {
+    started_at: Instant,
     result: Receiver<CompletedTask>,
     cancelled: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -131,6 +132,8 @@ impl AssistantJob {
         let (sender, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
+
+        let started_at = Instant::now();
         let worker = thread::Builder::new()
             .name("texo-assistant".into())
             .spawn(move || {
@@ -139,6 +142,7 @@ impl AssistantJob {
             })?;
 
         Ok(Self {
+            started_at,
             result,
             cancelled,
             worker: Some(worker),
@@ -157,6 +161,7 @@ impl AssistantJob {
     ) -> (Self, mpsc::Sender<CompletedTask>) {
         let (sender, result) = mpsc::channel();
         let job = Self {
+            started_at: Instant::now(),
             result,
             cancelled: Arc::new(AtomicBool::new(false)),
             worker: None,
@@ -164,6 +169,10 @@ impl AssistantJob {
         };
 
         (job, sender)
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started_at.elapsed()
     }
 
     pub fn poll_permission(&self) -> Option<PermissionRequest> {

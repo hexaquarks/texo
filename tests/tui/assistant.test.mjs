@@ -267,16 +267,23 @@ test('AI cancellation, provider failure, and failed compilation all allow anothe
 
         await ask(terminal, 'hold');
         await waitStarted(root);
+
+        // Wait for a tick without sending input or relying on a specific second.
+        const running = String.raw`Working \([1-9]\d*s\)\s+Esc\s+cancel`;
+        await terminal.getByText(running, { regex: true }).expect();
+
         await terminal.press('Escape');
         await terminal.getByText('Request cancelled.').expect();
+        await terminal.getByText('Working (').expect({ not: true });
 
         await ask(terminal, 'fail');
         await terminal.getByText('Assistant failed.').expect();
+        await terminal.getByText('Working (').expect({ not: true });
         assert.equal(await readFile(document, 'utf8'), original);
 
         await ask(terminal, 'repair');
-
         await acceptAndSave(terminal);
+        await terminal.getByText('Working (').expect({ not: true });
         assert.match(await readFile(document, 'utf8'), /Repaired draft/);
     }, { prepare });
 });
@@ -289,7 +296,11 @@ test('late AI work stays with its original resume when the user switches project
 
         await ask(terminal, 'hold');
         await waitStarted(root);
+        await terminal.getByText('Working (').expect();
+
         await createResume(terminal, 'Other project');
+        await terminal.getByText('Working (').expect({ not: true });
+
         await writeFile(join(root, 'bin/release'), '');
         await terminal.getByText('Original project').first().click();
 
@@ -531,6 +542,7 @@ test('external resume permissions support deny, once, remember, revoke, and impo
 
         await ask(terminal, search('deny'));
         await terminal.getByText(prompt).expect();
+        await terminal.getByText('Working (').expect({ not: true });
         await terminal.screenshot(join(ARTIFACTS, 'resume-file-permission-search.png'));
 
         await terminal.resize(40, 24);
