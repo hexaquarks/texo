@@ -7,7 +7,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Padding, Paragraph, Widget},
+    widgets::{Block, List, ListState, Padding, Paragraph, Widget},
 };
 use ratatui_textarea::{CursorMove, TextArea};
 use texo::{auth::Provider, theme};
@@ -15,7 +15,7 @@ use texo::{auth::Provider, theme};
 use crate::hover::Hover;
 
 use super::{
-    Assistant, TranscriptGesture,
+    Assistant, CHAT_COMMANDS, TranscriptGesture,
     chat_transcript::{pending_marker, transcript_rows},
 };
 
@@ -128,8 +128,20 @@ impl Assistant {
             return false;
         }
 
+        let position = Position::new(column, row);
+        if let Some(&(_, name)) = self
+            .command_rows
+            .iter()
+            .find(|(row, _)| row.contains(position))
+            && self.command_matches().iter().any(|choice| choice.0 == name)
+        {
+            // A click completes the draft like Tab. Enter still runs the command.
+            self.fill_command(name);
+            return true;
+        }
+
         let content = self.input_hit_area(area);
-        if !content.contains(Position::new(column, row)) {
+        if !content.contains(position) {
             return false;
         }
 
@@ -213,6 +225,7 @@ impl Assistant {
         theme: &theme::Theme,
     ) {
         self.transcript.hide();
+        self.command_rows.clear();
 
         if let Some(login) = &self.login
             && !login.is_loading_models()
@@ -299,30 +312,7 @@ impl Assistant {
                 history.width,
                 covered_rows,
             );
-            frame.render_widget(
-                Block::default().style(theme.text().bg(theme.elevated)),
-                suggestion_area,
-            );
-            let selected = self.command_selection.min(choices.len() - 1);
-            let lines: Vec<_> = choices
-                .iter()
-                .enumerate()
-                .map(|(index, (name, description))| {
-                    let style = if index == selected {
-                        theme.on(theme.primary, theme.selection)
-                    } else {
-                        theme.muted()
-                    };
-                    Line::styled(
-                        format!(
-                            " {} {name}  {description}",
-                            if index == selected { "›" } else { " " }
-                        ),
-                        style,
-                    )
-                })
-                .collect();
-            frame.render_widget(Paragraph::new(lines), suggestion_area);
+            self.draw_commands(frame, suggestion_area, &choices, hover, theme);
         }
 
         let [input, model] = composer_rows(composer);
@@ -346,6 +336,48 @@ impl Assistant {
             Paragraph::new("› ").style(theme.on(theme.tertiary, surface)),
             prompt,
         );
+    }
+
+    fn draw_commands(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        choices: &[(&'static str, &'static str)],
+        hover: Hover,
+        theme: &theme::Theme,
+    ) {
+        // Keep the description column fixed as the user filters the menu.
+        let name_width = CHAT_COMMANDS
+            .iter()
+            .map(|(name, _)| name.len())
+            .max()
+            .unwrap_or_default();
+
+        let rows = choices.iter().map(|(name, description)| {
+            Line::from(vec![
+                Span::styled(format!("{name:<name_width$}  "), Modifier::BOLD),
+                Span::styled(*description, theme.muted_on(theme.elevated)),
+            ])
+        });
+
+        let selected = self.command_selection.min(choices.len() - 1);
+        let mut state = ListState::default().with_selected(Some(selected));
+
+        // The list applies its highlight last. Keep bold local to the command span.
+        let mut highlight = theme.filled(theme.primary);
+        highlight.add_modifier.remove(Modifier::BOLD);
+
+        let list = List::new(rows)
+            .style(theme.dialog())
+            .highlight_symbol(" › ")
+            .highlight_style(highlight);
+        frame.render_stateful_widget(list, area, &mut state);
+
+        let visible = choices.iter().skip(state.offset());
+        for (row, &(name, _)) in area.rows().zip(visible) {
+            self.command_rows.push((row, name));
+            hover.paint(frame, row, theme);
+        }
     }
 
     fn draw_composer_footer(
