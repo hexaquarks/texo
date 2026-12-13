@@ -56,6 +56,97 @@ fn slash_commands_complete_dynamically_and_never_enter_model_history() {
     assert_eq!(assistant.messages.last().unwrap().kind, MessageKind::Error);
 }
 
+fn render_command_menu(
+    assistant: &mut Assistant,
+    area: Rect,
+    hover: crate::hover::Hover,
+    palette: &theme::Theme,
+) -> ratatui::buffer::Buffer {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal
+        .draw(|frame| {
+            assistant.draw(
+                frame, area, true, false, "Ctrl+x", false, true, hover, palette,
+            );
+        })
+        .unwrap();
+
+    terminal.backend().buffer().clone()
+}
+
+#[test]
+fn slash_menu_aligns_descriptions_and_only_bolds_names_across_filters() {
+    use ratatui::style::Modifier;
+
+    let area = Rect::new(0, 0, 80, 20);
+    for theme_name in theme::ThemeName::ALL {
+        let mut assistant = Assistant::new();
+        let mut description_column = None;
+
+        for input in ["/", "lo"] {
+            assistant.input.insert_str(input);
+            let buffer = render_command_menu(
+                &mut assistant,
+                area,
+                Default::default(),
+                theme_name.palette(),
+            );
+            let choices = assistant.command_matches();
+            assert_eq!(assistant.command_rows.len(), choices.len());
+
+            for ((row, _), (name, description)) in assistant.command_rows.iter().zip(choices) {
+                let text = row
+                    .positions()
+                    .map(|pos| buffer[pos].symbol())
+                    .collect::<String>();
+
+                let column_of = |label: &str| {
+                    let (prefix, _) = text.split_once(label).unwrap();
+                    row.x + prefix.chars().count() as u16
+                };
+                let column = column_of(description);
+                assert_eq!(column, *description_column.get_or_insert(column));
+
+                let command = &buffer[(column_of(name), row.y)];
+                let detail = &buffer[(column, row.y)];
+                assert!(command.modifier.contains(Modifier::BOLD));
+                assert!(!detail.modifier.contains(Modifier::BOLD));
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_slash_menu_follows_selection_and_clicks_complete_without_running() {
+    use crate::hover::Hover;
+    use ratatui::layout::Position;
+
+    let area = Rect::new(0, 0, 28, 12);
+    let mut assistant = Assistant::new();
+    assistant.input.insert_str("/");
+    assistant.command_selection = CHAT_COMMANDS.len() - 1;
+
+    let idle = render_command_menu(&mut assistant, area, Hover::default(), &theme::TEXO);
+    assert!(assistant.command_rows.len() < CHAT_COMMANDS.len());
+
+    let (last, name) = *assistant.command_rows.last().unwrap();
+    assert_eq!(name, "/logout");
+    assert_eq!(idle[(last.x, last.y)].bg, theme::TEXO.primary);
+
+    let (first, command) = assistant.command_rows[0];
+    let pointer = Position::new(first.right() - 1, first.y);
+    let hovered = render_command_menu(&mut assistant, area, Hover::at(pointer), &theme::TEXO);
+    assert_ne!(idle[pointer].bg, hovered[pointer].bg);
+    assert_eq!(hovered[(first.x, first.y)].bg, hovered[pointer].bg);
+    assert_eq!(hovered[(last.x, last.y)].bg, theme::TEXO.primary);
+
+    assert!(assistant.click(area, pointer.x, pointer.y));
+    assert_eq!(assistant.input.lines(), &[command]);
+    assert!(assistant.messages.is_empty());
+}
+
 #[test]
 fn switching_providers_clears_old_conversation_without_changing_the_document() {
     let mut assistant = Assistant::new();

@@ -116,6 +116,7 @@ pub struct Assistant {
     login: Option<LoginDialog>,
     permissions_panel: Option<chat_permissions::PermissionsPanel>,
     command_selection: usize,
+    command_rows: Vec<(Rect, &'static str)>,
     profile: Profile,
 }
 
@@ -140,6 +141,7 @@ impl Assistant {
             login: None,
             permissions_panel: None,
             command_selection: 0,
+            command_rows: Vec::new(),
             profile: Profile::load().unwrap_or_else(|_| Profile::new(Provider::Disconnected)),
         }
     }
@@ -265,6 +267,7 @@ impl Assistant {
         {
             return false;
         }
+
         self.command_selection = self.command_selection.min(choices.len() - 1);
         match key.code {
             KeyCode::Up => self.command_selection = self.command_selection.saturating_sub(1),
@@ -272,14 +275,20 @@ impl Assistant {
                 self.command_selection = (self.command_selection + 1).min(choices.len() - 1)
             }
             KeyCode::Tab | KeyCode::Enter => {
-                self.input = new_input();
-                self.input.insert_str(choices[self.command_selection].0);
+                self.fill_command(choices[self.command_selection].0);
                 // Enter continues to normal submission; Tab only fills the command.
                 return key.code == KeyCode::Tab;
             }
             _ => return false,
         }
         true
+    }
+
+    fn fill_command(&mut self, name: &str) {
+        self.input = new_input();
+        self.input.insert_str(name);
+        self.command_selection = 0;
+        self.command_rows.clear();
     }
 
     pub fn is_running(&self) -> bool {
