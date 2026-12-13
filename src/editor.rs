@@ -1588,6 +1588,40 @@ mod tests {
 mod external_change_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn repointed_symlink_with_different_contents_blocks_save_and_preserves_draft() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir()?;
+        let original = directory.path().join("original.tex");
+        let replacement = directory.path().join("replacement.tex");
+        let link = directory.path().join("main.tex");
+
+        fs::write(&original, "Original")?;
+        fs::write(&replacement, "Replacement")?;
+        symlink(&original, &link)?;
+
+        let mut editor = Editor::open(link.clone())?;
+        editor.replace_source("Unsaved draft");
+
+        fs::remove_file(&link)?;
+        symlink(&replacement, &link)?;
+
+        assert_eq!(editor.disk_state()?, DiskState::Changed);
+        let error = editor.save().unwrap_err();
+        let conflict = error.downcast::<crate::history::SourceChanged>()?;
+        assert_eq!(conflict.disk_source, "Replacement");
+
+        assert_eq!(fs::read_to_string(&original)?, "Original");
+        assert_eq!(fs::read_to_string(&replacement)?, "Replacement");
+        assert_eq!(fs::read_link(&link)?, replacement);
+
+        assert_eq!(editor.source(), "Unsaved draft");
+        assert!(editor.is_modified());
+        Ok(())
+    }
+
     #[test]
     fn external_changes_and_deletions_never_overwrite_unsaved_work() -> Result<()> {
         let directory = tempfile::tempdir()?;
