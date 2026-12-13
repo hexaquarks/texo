@@ -15,8 +15,6 @@
 
 A terminal-native, AI-assisted editor and manager for LaTeX resumes.
 
-Early development. Interfaces and configuration may change.
-
 <p align="center">
   <img src="assets/workspace-example.png" width="1000" alt="Texo in Ghostty with three resume projects, a saved LaTeX document in Vim mode, a short AI exchange, and the complete PDF preview" />
 </p>
