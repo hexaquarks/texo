@@ -9,8 +9,49 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Compiler and sandbox (${{ matrix.target }})
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - run: cargo fmt --check
+
+  clippy:
+    name: Clippy (${{ matrix.runner }})
+    strategy: &native-platforms
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # rust-cache includes the job, runner OS and host architecture in each key.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: dev
+
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  coverage:
+    name: Compiler and sandbox coverage (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
@@ -36,8 +77,14 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, llvm-tools-preview
+          components: llvm-tools-preview
           targets: ${{ matrix.target }}
+
+      # Both coverage targets run on Apple Silicon. Keep their instrumented artifacts separate.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-llvm-cov-${{ matrix.target }}
+          workspaces: ". -> target/llvm-cov-target"
 
       - name: Install coverage tool
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -54,9 +101,6 @@ jobs:
           for document in tests/fixtures/two-pages.tex tests/fixtures/resume.tex assets/resume-templates/*.tex; do
             tectonic --untrusted --outdir "$RUNNER_TEMP" "$document"
           done
-
-      - name: Check formatting
-        run: cargo fmt --check
 
       - name: Run tests with coverage
         # Measure raster zoom latency separately from instrumented tests on shared runners.
@@ -81,10 +125,7 @@ jobs:
 
   compatibility:
     name: Core and terminal engines (${{ matrix.runner }})
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15-intel, macos-15, ubuntu-24.04]
+    strategy: *native-platforms
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -100,23 +141,19 @@ jobs:
           # the sandboxed compiler still has no capabilities or host network access.
           sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          components: clippy
+          key: test
 
-      - name: Check all targets
-        run: cargo clippy --locked --all-targets -- -D warnings
-
+      # Integration tests build target/debug/texo, which both terminal engines reuse.
       - name: Run portable Rust tests
         run: cargo test --locked --all-targets
 
       - name: Verify Linux sandbox restrictions
         if: runner.os == 'Linux'
         run: cargo test --locked --lib sandbox::tests::sandbox_ -- --include-ignored --test-threads=1
-
-      - name: Build application
-        run: cargo build --locked
 
       - name: Install Node
         uses: actions/setup-node@v6
