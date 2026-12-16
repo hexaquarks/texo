@@ -2,11 +2,24 @@ name: Tests
 
 on:
   pull_request:
+    paths-ignore: &readme-files
+      - README.md
+      - assets/texo-steel-blue.png
+      - assets/workspace-example.png
   push:
     branches: [main]
+    paths-ignore: *readme-files
 
 permissions:
   contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  NATIVE_ZOOM_TEST: preview::tests::high_resolution_native_zoom_draws_without_reuploading_pixels
 
 jobs:
   fmt:
@@ -103,12 +116,12 @@ jobs:
           done
 
       - name: Run tests with coverage
-        # Measure raster zoom latency separately from instrumented tests on shared runners.
         run: >-
           cargo llvm-cov --locked --all-targets --lcov
           --target ${{ matrix.target }}
           --output-path target/lcov.info
-          -- --include-ignored --test-threads=1
+          -- --include-ignored
+          --skip "$NATIVE_ZOOM_TEST"
           --skip live_dummy_edit_latency
           --skip live_agent_latency_comparison
           --skip high_resolution_zoom_prepares_within_interactive_budget
@@ -153,7 +166,12 @@ jobs:
 
       - name: Verify Linux sandbox restrictions
         if: runner.os == 'Linux'
-        run: cargo test --locked --lib sandbox::tests::sandbox_ -- --include-ignored --test-threads=1
+        run: cargo test --locked --lib sandbox::tests::sandbox_ -- --include-ignored
+
+      # Coverage instrumentation and Rosetta distort the per-frame latency check.
+      - name: Check native zoom latency
+        if: runner.os == 'macOS'
+        run: cargo test --locked --lib "$NATIVE_ZOOM_TEST" -- --ignored --exact
 
       - name: Install Node
         uses: actions/setup-node@v6
