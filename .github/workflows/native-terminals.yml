@@ -2,8 +2,13 @@ name: Native terminals
 
 on:
   pull_request:
+    paths-ignore: &readme-files
+      - README.md
+      - assets/texo-steel-blue.png
+      - assets/workspace-example.png
   push:
     branches: [main]
+    paths-ignore: *readme-files
   workflow_dispatch:
 
 permissions:
