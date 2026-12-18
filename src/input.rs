@@ -17,6 +17,19 @@ use crate::{
     projects::Projects,
 };
 
+fn is_chat_copy(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char('c' | 'C') => [
+            KeyModifiers::CONTROL,
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            KeyModifiers::SUPER,
+        ]
+        .contains(&key.modifiers),
+        KeyCode::Insert => key.modifiers == KeyModifiers::CONTROL,
+        _ => false,
+    }
+}
+
 impl App {
     pub(super) fn handle_event(&mut self, event: Event, area: Rect) -> bool {
         match &event {
@@ -74,7 +87,7 @@ impl App {
         if (previous_focus == Focus::Assistant && self.focus != Focus::Assistant)
             || (has_overlay && !had_overlay)
         {
-            self.session.assistant.clear_transcript_selection();
+            self.session.assistant.clear_chat_selection();
         }
 
         quit
@@ -99,7 +112,7 @@ impl App {
         if !continues_chat_drag
             && !matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Release)
         {
-            self.session.assistant.end_transcript_drag();
+            self.session.assistant.end_chat_drag();
         }
 
         // A motion report without a pressed button also ends an abandoned drag.
@@ -331,6 +344,10 @@ impl App {
         }
 
         if self.focus == Focus::Assistant {
+            if self.session.assistant.drag_input_selection(mouse) {
+                return;
+            }
+
             match self.session.assistant.drag_transcript_selection(mouse) {
                 TranscriptGesture::Ignored => {}
                 TranscriptGesture::Selection => return,
@@ -752,16 +769,23 @@ impl App {
         }
 
         if self.focus == Focus::Assistant {
-            let copy = key.modifiers == KeyModifiers::CONTROL
-                && matches!(key.code, KeyCode::Char('c') | KeyCode::Insert);
-            if copy && self.session.assistant.copy_transcript_selection() {
-                return false;
+            if is_chat_copy(key) {
+                if key.kind != KeyEventKind::Press || self.session.assistant.copy_chat_selection() {
+                    return false;
+                }
+
+                // Only plain Ctrl+C doubles as Clear draft.
+                if key.modifiers != KeyModifiers::CONTROL || key.code != KeyCode::Char('c') {
+                    return false;
+                }
             }
 
             if !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
                 self.session.assistant.clear_transcript_selection();
             }
-            if self.session.assistant.complete_command(key) {
+            if self.session.assistant.select_input(key)
+                || self.session.assistant.complete_command(key)
+            {
                 return false;
             }
         }

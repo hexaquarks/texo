@@ -3,6 +3,20 @@ use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers};
 use super::*;
 use crate::assistant::Assistant;
 
+#[derive(Default)]
+pub(super) struct MemoryClipboard(String);
+
+impl ClipboardAccess for MemoryClipboard {
+    fn read(&mut self) -> anyhow::Result<String> {
+        Ok(self.0.clone())
+    }
+
+    fn write(&mut self, text: String) -> anyhow::Result<()> {
+        self.0 = text;
+        Ok(())
+    }
+}
+
 fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     MouseEvent {
         kind,

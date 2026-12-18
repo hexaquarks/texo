@@ -105,6 +105,7 @@ pub struct CreatedReview {
 
 pub struct Assistant {
     pub input: TextArea<'static>,
+    input_drag: Option<Rect>,
     messages: Vec<Message>,
     transcript: chat_transcript::Transcript,
     job: Option<AssistantJob>,
@@ -130,6 +131,7 @@ impl Assistant {
     pub fn new() -> Self {
         Self {
             input: new_input(),
+            input_drag: None,
             messages: Vec::new(),
             transcript: chat_transcript::Transcript::default(),
             job: None,
@@ -156,6 +158,7 @@ impl Assistant {
     }
 
     pub fn clear_input(&mut self) {
+        self.input_drag = None;
         self.input = new_input();
     }
 
@@ -208,7 +211,7 @@ impl Assistant {
     }
 
     fn run_command(&mut self, command: &str) -> Result<()> {
-        self.input = new_input();
+        self.clear_input();
         self.command_selection = 0;
         match command {
             "/new" => {
@@ -285,7 +288,7 @@ impl Assistant {
     }
 
     fn fill_command(&mut self, name: &str) {
-        self.input = new_input();
+        self.clear_input();
         self.input.insert_str(name);
         self.command_selection = 0;
         self.command_rows.clear();
@@ -349,7 +352,7 @@ impl Assistant {
         let job = AssistantJob::start(&source, path, &conversation, workspace, settings_path)?;
 
         self.messages.push(Message::new(MessageKind::User, prompt));
-        self.input = new_input();
+        self.clear_input();
         self.source_snapshot = source;
         self.proposed_edit = None;
         self.compiled_draft = None;
@@ -388,6 +391,10 @@ impl Assistant {
                 .as_ref()
                 .and_then(AssistantJob::poll_permission)
                 .map(FilePermissionPrompt::new);
+
+            if self.permission.is_some() {
+                self.clear_chat_selection();
+            }
         }
     }
 

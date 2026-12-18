@@ -682,6 +682,51 @@ fn wrapped_composer_clicks_and_navigation_follow_visual_rows() {
 }
 
 #[test]
+fn reverse_draft_drag_preserves_graphemes_and_only_explicit_newlines() {
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
+    };
+
+    let area = Rect::new(0, 0, 60, 24);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    let mut assistant = Assistant::new();
+    let selection = format!("{}\n李e\u{301}", "界".repeat(40));
+    assistant.input.insert_str(format!("Skip {selection} tail"));
+
+    terminal
+        .draw(|frame| {
+            assistant.draw(
+                frame,
+                area,
+                true,
+                false,
+                "Ctrl+x",
+                false,
+                true,
+                Default::default(),
+                &theme::TEXO,
+            );
+        })
+        .unwrap();
+
+    let content = composer_content(&assistant, area);
+    assert!(content.height >= 3);
+    let end = content.x + 3;
+    assert!(assistant.click(area, end, content.bottom() - 1));
+    assert!(assistant.drag_input_selection(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: content.x + "Skip ".len() as u16,
+        row: content.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+
+    assert!(assistant.copy_chat_selection());
+    assert_eq!(assistant.copied_text(), selection);
+}
+
+#[test]
 fn composer_preserves_explicit_newlines_and_shrinks_after_clear() {
     use ratatui::{Terminal, backend::TestBackend};
 

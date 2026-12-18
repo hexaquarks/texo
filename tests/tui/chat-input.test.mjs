@@ -91,3 +91,40 @@ test('keyboard focus returns to the end of a multiline chat draft', async () => 
         await terminal.getByText('Draft Ω!').expect();
     });
 });
+
+test('chat selection moves between history and the draft without changing either', async () => {
+    await withTexo('chat-selection', async ({ terminal }) => {
+        await prefix(terminal, 'j');
+        await paste(terminal, '/unknown');
+        await terminal.press('Enter');
+        await terminal.getByText('Unknown command.').expect();
+        await paste(terminal, 'Keep this draft');
+        await terminal.getByText('Keep this draft').expect();
+
+        const selected = terminal.getByStyle({ inverse: true });
+        const word = terminal.getByText('this');
+        const reply = terminal.getByText('Unknown');
+        const draft = await word.location();
+        const history = await reply.location();
+
+        await terminal.mouse.drag(draft.start.column, draft.start.row, draft.end.column, draft.end.row);
+        await word.and(selected).expect();
+        await terminal.getByText('Clear draft').expect({ not: true });
+
+        await terminal.mouse.drag(history.start.column, history.start.row, history.end.column, history.end.row);
+        await reply.and(selected).expect();
+        await word.and(selected).expect({ not: true });
+
+        await terminal.mouse.drag(draft.end.column, draft.end.row, draft.start.column, draft.start.row);
+        await word.and(selected).expect();
+        await reply.and(selected).expect({ not: true });
+        await paste(terminal, 'my');
+        await terminal.getByText('Keep my draft').expect();
+
+        await terminal.press('Shift+Home');
+        await terminal.getByText('Keep my').and(selected).expect();
+        await terminal.write('New');
+        await terminal.getByText('New draft').expect();
+        await terminal.getByText('Unknown command.').expect();
+    });
+});

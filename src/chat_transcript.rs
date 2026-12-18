@@ -16,10 +16,12 @@ use reqwest::Url;
 use texo::theme;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{
-    clipboard::{ClipboardAccess, SystemClipboard},
-    hover::Hover,
-};
+use crate::{clipboard::ClipboardAccess, hover::Hover};
+
+#[cfg(not(test))]
+use crate::clipboard::SystemClipboard;
+#[cfg(test)]
+use tests::MemoryClipboard as SystemClipboard;
 
 use super::{
     Message, MessageKind,
@@ -247,7 +249,7 @@ impl Transcript {
         }
     }
 
-    fn selected_text(&self, messages: &[Message]) -> Option<String> {
+    pub(super) fn selected_text(&self, messages: &[Message]) -> Option<String> {
         let range = self.selection.as_ref()?.range()?;
         let mut text = String::new();
 
@@ -273,13 +275,13 @@ impl Transcript {
         Some(text)
     }
 
-    pub(super) fn copy(&mut self, messages: &[Message]) -> bool {
-        let Some(text) = self.selected_text(messages) else {
-            return false;
-        };
-
+    pub(super) fn copy(&mut self, text: String) {
         self.copy_notice = Some(copy_text(&mut self.clipboard, io::stdout(), text));
-        true
+    }
+
+    #[cfg(test)]
+    pub(super) fn copied_text(&mut self) -> String {
+        self.clipboard.read().unwrap()
     }
 
     pub(super) fn copy_notice(&self) -> Option<&'static str> {
