@@ -431,3 +431,27 @@ fn styled_unicode_wraps_as_whole_graphemes_and_remains_copyable() {
     let copied = assistant.transcript.selected_text(&assistant.messages);
     assert_eq!(copied.as_deref(), Some("e\u{301}"));
 }
+
+#[test]
+fn a_reply_arriving_during_a_click_does_not_copy_history() {
+    let mut assistant = Assistant::new();
+    assistant.notice("Old reply".into(), MessageKind::Reply);
+    let mut terminal = Terminal::new(TestBackend::new(16, 3)).unwrap();
+    draw(&mut assistant, &mut terminal);
+
+    let click = Position::new(3, 0);
+    assistant.begin_transcript_selection(click, false);
+    assistant.notice(
+        "New reply\nsecond line\nthird line".into(),
+        MessageKind::Reply,
+    );
+    draw(&mut assistant, &mut terminal);
+    assistant.drag_transcript_selection(mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        click.x,
+        click.y,
+    ));
+
+    assert!(assistant.take_copied_text().is_empty());
+    assert!(!assistant.transcript.has_selection());
+}

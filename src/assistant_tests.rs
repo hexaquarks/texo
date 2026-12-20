@@ -871,3 +871,60 @@ fn hovering_the_composer_keeps_its_background() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn draft_drag_after_emoji_and_control_characters_uses_visible_cells() {
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
+    };
+
+    let area = Rect::new(0, 0, 60, 24);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    let mut assistant = Assistant::new();
+    assistant.input.insert_str("👩‍💻\u{c}xyz");
+    terminal
+        .draw(|frame| {
+            assistant.draw(
+                frame,
+                area,
+                true,
+                false,
+                "Ctrl+x",
+                false,
+                true,
+                Default::default(),
+                &theme::TEXO,
+            );
+        })
+        .unwrap();
+
+    let content = composer_content(&assistant, area);
+    let x = content.x + 2;
+    assert_eq!(terminal.backend().buffer()[(x, content.y)].symbol(), "x");
+    assert!(assistant.click(area, x, content.y));
+    assert!(assistant.drag_input_selection(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: x + 3,
+        row: content.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+
+    assert_eq!(assistant.take_copied_text(), "xyz");
+    assistant.input.insert_str("!");
+    assert_eq!(assistant.input.lines(), &["👩‍💻\u{c}!"]);
+}
+
+#[test]
+fn select_all_includes_text_beyond_the_cursor_jump_limit() {
+    let mut assistant = Assistant::new();
+    let draft = "a".repeat(usize::from(u16::MAX) + 1);
+    assistant.input.insert_str(draft);
+
+    let select_all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    assert!(assistant.select_input(select_all));
+    assistant.input.insert_str("!");
+
+    assert_eq!(assistant.input.lines(), &["!"]);
+}

@@ -302,16 +302,21 @@ impl Assistant {
         !self.is_running() && !self.input.is_empty() && !self.input.is_selecting()
     }
 
+    // TextArea::select_all truncates row and column indices to u16.
+    fn select_entire_draft(&mut self) {
+        self.input.move_cursor(CursorMove::Jump(0, 0));
+        self.input.start_selection();
+        self.input.move_cursor(CursorMove::Bottom);
+        self.input.move_cursor(CursorMove::End);
+    }
+
     pub fn clear_draft(&mut self) -> bool {
         if !self.can_clear_draft() {
             return false;
         }
 
         // Delete as one edit so the composer keeps its undo history and copied text.
-        self.input.move_cursor(CursorMove::Jump(0, 0));
-        self.input.start_selection();
-        self.input.move_cursor(CursorMove::Bottom);
-        self.input.move_cursor(CursorMove::End);
+        self.select_entire_draft();
         self.input.delete_next_char();
         self.command_selection = 0;
 

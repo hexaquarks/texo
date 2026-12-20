@@ -1027,6 +1027,47 @@ fn draft_selection_keeps_accents_and_existing_line_shortcuts() -> anyhow::Result
 }
 
 #[test]
+fn shift_left_across_newline_leaves_the_previous_grapheme_intact() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    app.focus = Focus::Assistant;
+    app.handle_event(Event::Paste("e\u{301}\nx".into()), area);
+
+    let home = KeyEvent::new(KeyCode::Home, KeyModifiers::NONE);
+    let select_left = KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT);
+    app.handle_event(Event::Key(home), area);
+    app.handle_event(Event::Key(select_left), area);
+    app.handle_event(Event::Paste("!".into()), area);
+
+    assert_eq!(app.session.assistant.input.lines(), &["e\u{301}!x"]);
+    Ok(())
+}
+
+#[test]
+fn plain_arrows_and_escape_collapse_draft_selection() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    for (code, expected) in [
+        (KeyCode::Esc, "a!bc"),
+        (KeyCode::Left, "a!bc"),
+        (KeyCode::Right, "abc!"),
+    ] {
+        let (_directory, mut app) = application()?;
+        app.focus = Focus::Assistant;
+        app.handle_event(Event::Paste("abc".into()), area);
+
+        let select_left = KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT);
+        app.handle_event(Event::Key(select_left), area);
+        app.handle_event(Event::Key(select_left), area);
+
+        let collapse = KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_event(Event::Key(collapse), area);
+        app.handle_event(Event::Paste("!".into()), area);
+        assert_eq!(app.session.assistant.input.lines(), &[expected], "{code:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn ctrl_c_copies_the_composer_selection_before_clearing() -> anyhow::Result<()> {
     let (_directory, mut app) = application()?;
     let area = Rect::new(0, 0, 160, 50);

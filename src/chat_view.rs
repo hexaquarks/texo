@@ -17,7 +17,7 @@ use crate::hover::Hover;
 
 use super::{
     Assistant, CHAT_COMMANDS, TranscriptGesture,
-    chat_transcript::{pending_marker, transcript_rows},
+    chat_transcript::{grapheme_width, pending_marker, transcript_rows},
 };
 
 const MIN_INPUT_HEIGHT: u16 = 3;
@@ -159,9 +159,36 @@ impl Assistant {
         let column = position.x.clamp(content.x, content.right());
         let display_row = usize::from(scroll_row) + usize::from(row - content.y);
         let display_column = usize::from(scroll_column) + usize::from(column - content.x);
-        let point = self.input.screen_to_data(display_row, display_column);
 
-        self.jump_to_grapheme(point.0, point.1, false);
+        // Use TextArea's wrap boundaries, but count cells as rendered. Joined emoji
+        // occupy fewer cells than the sum of their individual characters.
+        let start = self.input.screen_to_data(display_row, 0);
+        let end = self.input.screen_to_data(display_row, usize::MAX);
+        let tab = usize::from(self.input.tab_length()).max(1);
+        let mut offset = 0;
+        let mut cell = 0;
+
+        for grapheme in self.input.lines()[start.0].graphemes(true) {
+            let next = offset + grapheme.chars().count();
+            if next <= start.1 {
+                offset = next;
+                continue;
+            }
+
+            let width = if grapheme == "\t" {
+                tab - cell % tab
+            } else {
+                grapheme_width(grapheme)
+            };
+            if offset >= end.1 || cell + width > display_column {
+                break;
+            }
+
+            cell += width;
+            offset = next;
+        }
+
+        self.jump_to_boundary(start.0, offset);
     }
 
     // TextArea counts characters. A cell boundary can land before a combining mark.
@@ -177,6 +204,14 @@ impl Assistant {
                 break;
             }
             boundary = next;
+        }
+
+        self.jump_to_boundary(row, boundary);
+    }
+
+    fn jump_to_boundary(&mut self, row: usize, boundary: usize) {
+        if self.input.cursor() == (row, boundary) {
+            return;
         }
 
         self.input.move_cursor(CursorMove::Jump(
@@ -278,8 +313,26 @@ impl Assistant {
         if matches!(key.code, KeyCode::Char('a' | 'A'))
             && matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER)
         {
-            self.input.select_all();
+            self.select_entire_draft();
             self.cancel_empty_selection();
+            return true;
+        }
+
+        if key.modifiers.is_empty()
+            && let Some((start, end)) = self.input.selection_range()
+        {
+            let edge = match key.code {
+                KeyCode::Esc => {
+                    self.input.cancel_selection();
+                    return false; // Escape must still cancel a running request.
+                }
+                KeyCode::Left => start,
+                KeyCode::Right => end,
+                _ => return false,
+            };
+
+            self.input.cancel_selection();
+            self.jump_to_boundary(edge.0, edge.1);
             return true;
         }
 
@@ -319,7 +372,10 @@ impl Assistant {
         let previous = self.input.cursor();
         self.input.input(key);
         let cursor = self.input.cursor();
-        self.jump_to_grapheme(cursor.0, cursor.1, cursor < previous);
+
+        // Crossing a newline lands after the previous line's final grapheme.
+        let backwards = cursor.0 == previous.0 && cursor.1 < previous.1;
+        self.jump_to_grapheme(cursor.0, cursor.1, backwards);
         self.cancel_empty_selection();
         true
     }
