@@ -26,14 +26,6 @@ impl Hover {
             .is_some_and(|position| area.contains(position))
     }
 
-    pub(crate) fn surface(self, area: Rect, resting: Color, theme: &theme::Theme) -> Color {
-        if self.contains(area) {
-            hover_background(resting, theme.hover, theme)
-        } else {
-            resting
-        }
-    }
-
     pub(crate) fn paint(self, frame: &mut Frame, area: Rect, theme: &theme::Theme) {
         self.paint_preserving_text_style(frame, area, theme, None);
     }

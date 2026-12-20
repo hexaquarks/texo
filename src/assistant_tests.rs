@@ -722,8 +722,11 @@ fn reverse_draft_drag_preserves_graphemes_and_only_explicit_newlines() {
         modifiers: KeyModifiers::NONE,
     }));
 
-    assert!(assistant.copy_chat_selection());
-    assert_eq!(assistant.copied_text(), selection);
+    assert_eq!(assistant.take_copied_text(), selection);
+    assert!(assistant.input.is_selecting());
+
+    assistant.input.insert_str("replacement");
+    assert_eq!(assistant.input.lines(), &["Skip replacement tail"]);
 }
 
 #[test]
@@ -825,7 +828,7 @@ fn maximize_hitbox_matches_the_rendered_shortcut_and_action() {
 }
 
 #[test]
-fn composer_hover_uses_one_surface_across_prompt_text_and_padding() -> anyhow::Result<()> {
+fn hovering_the_composer_keeps_its_background() -> anyhow::Result<()> {
     use crate::hover::Hover;
     use ratatui::{Terminal, backend::TestBackend, layout::Position};
 
@@ -861,7 +864,7 @@ fn composer_hover_uses_one_surface_across_prompt_text_and_padding() -> anyhow::R
         draw(&mut terminal, Hover::at(text))?;
         let buffer = terminal.backend().buffer();
 
-        assert_ne!(buffer[padding].bg, idle, "{}", name.label());
+        assert_eq!(buffer[padding].bg, idle, "{}", name.label());
         assert_eq!(buffer[prompt].bg, buffer[padding].bg, "{}", name.label());
         assert_eq!(buffer[text].bg, buffer[padding].bg, "{}", name.label());
     }

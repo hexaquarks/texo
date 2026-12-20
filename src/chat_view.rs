@@ -202,6 +202,12 @@ impl Assistant {
 
         if released {
             self.input_drag = None;
+            if self.input.is_selecting() {
+                // TextArea::copy consumes the selection. Keep the live draft ready for replacement.
+                let mut selected = self.input.clone();
+                selected.copy();
+                self.transcript.copy(selected.yank_text());
+            }
         }
         true
     }
@@ -260,8 +266,8 @@ impl Assistant {
     }
 
     #[cfg(test)]
-    pub fn copied_text(&mut self) -> String {
-        self.transcript.copied_text()
+    pub fn take_copied_text(&mut self) -> String {
+        self.transcript.take_copied_text()
     }
 
     pub fn select_input(&mut self, mut key: KeyEvent) -> bool {
@@ -453,7 +459,7 @@ impl Assistant {
         }
 
         let [input, model] = composer_rows(composer);
-        let surface = hover.surface(self.input_hit_area(area), theme.button, theme);
+        let surface = theme.button;
         let input_style = theme.on(theme.foreground, surface);
 
         frame.render_widget(Block::default().style(input_style), input);

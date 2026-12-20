@@ -173,6 +173,10 @@ impl Transcript {
             return TranscriptGesture::OpenLink(link.url.clone());
         }
 
+        if let Some(text) = self.selected_text(messages) {
+            self.copy(text);
+        }
+
         TranscriptGesture::Selection
     }
 
@@ -280,8 +284,8 @@ impl Transcript {
     }
 
     #[cfg(test)]
-    pub(super) fn copied_text(&mut self) -> String {
-        self.clipboard.read().unwrap()
+    pub(super) fn take_copied_text(&mut self) -> String {
+        std::mem::take(&mut self.clipboard).read().unwrap()
     }
 
     pub(super) fn copy_notice(&self) -> Option<&'static str> {

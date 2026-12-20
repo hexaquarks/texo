@@ -48,12 +48,15 @@ fn reverse_selection_copies_original_wrapped_unicode_reply() {
         assistant.drag_transcript_selection(mouse(MouseEventKind::Drag(MouseButton::Left), 1, 0)),
         TranscriptGesture::Selection
     ));
+    assert!(assistant.take_copied_text().is_empty());
+
     assert!(matches!(
         assistant.drag_transcript_selection(mouse(MouseEventKind::Up(MouseButton::Left), 1, 0)),
         TranscriptGesture::Selection
     ));
     draw(&mut assistant, &mut terminal);
 
+    assert_eq!(assistant.take_copied_text(), "repeat   repeat\n李e\u{301}");
     let text = assistant.transcript.selected_text(&assistant.messages);
     assert_eq!(text.as_deref(), Some("repeat   repeat\n李e\u{301}"));
 

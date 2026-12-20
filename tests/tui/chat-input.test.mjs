@@ -92,7 +92,9 @@ test('keyboard focus returns to the end of a multiline chat draft', async () => 
     });
 });
 
-test('chat selection moves between history and the draft without changing either', async () => {
+test('chat selection copies to the OS clipboard on release and stays editable', {
+    skip: process.env.TEXO_CLIPBOARD_GUARDED !== '1' ? 'Run with the OS pasteboard guard' : false,
+}, async () => {
     await withTexo('chat-selection', async ({ terminal }) => {
         await prefix(terminal, 'j');
         await paste(terminal, '/unknown');
@@ -109,11 +111,15 @@ test('chat selection moves between history and the draft without changing either
 
         await terminal.mouse.drag(draft.start.column, draft.start.row, draft.end.column, draft.end.row);
         await word.and(selected).expect();
+        await terminal.getByText('Copied chat selection').expect();
+        assert.equal(execFileSync('pbpaste', { encoding: 'utf8' }), 'this');
         await terminal.getByText('Clear draft').expect({ not: true });
 
         await terminal.mouse.drag(history.start.column, history.start.row, history.end.column, history.end.row);
         await reply.and(selected).expect();
         await word.and(selected).expect({ not: true });
+        await terminal.getByText('Copied chat selection').expect();
+        assert.equal(execFileSync('pbpaste', { encoding: 'utf8' }), 'Unknown');
 
         await terminal.mouse.drag(draft.end.column, draft.end.row, draft.start.column, draft.start.row);
         await word.and(selected).expect();
