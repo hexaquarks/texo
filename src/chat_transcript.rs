@@ -16,10 +16,12 @@ use reqwest::Url;
 use texo::theme;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{
-    clipboard::{ClipboardAccess, SystemClipboard},
-    hover::Hover,
-};
+use crate::{clipboard::ClipboardAccess, hover::Hover};
+
+#[cfg(not(test))]
+use crate::clipboard::SystemClipboard;
+#[cfg(test)]
+use tests::MemoryClipboard as SystemClipboard;
 
 use super::{
     Message, MessageKind,
@@ -65,13 +67,18 @@ enum RowKind {
     Separator,
 }
 
+struct DragStart {
+    position: Position,
+    point: TextPosition,
+    link_click: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Transcript {
     viewport: Rect,
     visible_rows: Vec<TranscriptRow>,
     selection: Option<Selection>,
-    dragging: bool,
-    link_press: Option<(Position, TextPosition)>,
+    drag_start: Option<DragStart>,
     copy_notice: Option<&'static str>,
     clipboard: SystemClipboard,
 }
@@ -100,8 +107,7 @@ impl Transcript {
     }
 
     pub(super) fn end_drag(&mut self) {
-        self.dragging = false;
-        self.link_press = None;
+        self.drag_start = None;
     }
 
     pub(super) fn begin_drag(&mut self, messages: &[Message], position: Position, extend: bool) {
@@ -124,10 +130,11 @@ impl Transcript {
             });
         }
         self.copy_notice = None;
-        self.dragging = true;
-        self.link_press = (!extend)
-            .then_some((position, point))
-            .filter(|_| self.link_at(messages, position).is_some());
+        self.drag_start = Some(DragStart {
+            position,
+            point,
+            link_click: !extend && self.link_at(messages, position).is_some(),
+        });
     }
 
     pub(super) fn handle_drag(
@@ -135,21 +142,36 @@ impl Transcript {
         messages: &[Message],
         mouse: MouseEvent,
     ) -> TranscriptGesture {
+        let Some(start) = &mut self.drag_start else {
+            return TranscriptGesture::Ignored;
+        };
+
         if matches!(
             mouse.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         ) {
-            self.link_press = None;
+            start.link_click = false;
             return TranscriptGesture::Ignored;
         }
 
         let released = mouse.kind == MouseEventKind::Up(MouseButton::Left);
-        if !self.dragging || (!released && mouse.kind != MouseEventKind::Drag(MouseButton::Left)) {
+        if !released && mouse.kind != MouseEventKind::Drag(MouseButton::Left) {
             return TranscriptGesture::Ignored;
         }
 
         let position = Position::new(mouse.column, mouse.row);
+        let stationary = position == start.position;
+        let pressed_point = start.point;
+        let link_click = start.link_click;
+        start.link_click = false;
+
         let point = self.hit(messages, position);
+        // A reply can scroll the text under a stationary pointer between press and release.
+        if released && stationary && point != Some(pressed_point) {
+            self.clear_selection();
+            return TranscriptGesture::Selection;
+        }
+
         if let Some(point) = point
             && let Some(selection) = &mut self.selection
         {
@@ -157,18 +179,19 @@ impl Transcript {
         }
 
         if !released {
-            self.link_press = None;
             return TranscriptGesture::Selection;
         }
 
-        let press = self.link_press;
         self.end_drag();
-        if let Some((pressed_position, pressed_point)) = press
-            && position == pressed_position
-            && point == Some(pressed_point)
+        if link_click
+            && stationary
             && let Some((_, _, link)) = self.link_at(messages, position)
         {
             return TranscriptGesture::OpenLink(link.url.clone());
+        }
+
+        if let Some(text) = self.selected_text(messages) {
+            self.copy(text);
         }
 
         TranscriptGesture::Selection
@@ -247,7 +270,7 @@ impl Transcript {
         }
     }
 
-    fn selected_text(&self, messages: &[Message]) -> Option<String> {
+    pub(super) fn selected_text(&self, messages: &[Message]) -> Option<String> {
         let range = self.selection.as_ref()?.range()?;
         let mut text = String::new();
 
@@ -273,13 +296,13 @@ impl Transcript {
         Some(text)
     }
 
-    pub(super) fn copy(&mut self, messages: &[Message]) -> bool {
-        let Some(text) = self.selected_text(messages) else {
-            return false;
-        };
-
+    pub(super) fn copy(&mut self, text: String) {
         self.copy_notice = Some(copy_text(&mut self.clipboard, io::stdout(), text));
-        true
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_copied_text(&mut self) -> String {
+        std::mem::take(&mut self.clipboard).read().unwrap()
     }
 
     pub(super) fn copy_notice(&self) -> Option<&'static str> {
@@ -665,7 +688,7 @@ fn append_grapheme_rows<'a>(
     rows.push(current);
 }
 
-fn grapheme_width(grapheme: &str) -> usize {
+pub(super) fn grapheme_width(grapheme: &str) -> usize {
     // Match Buffer::set_stringn, which skips control characters.
     if grapheme.contains(char::is_control) {
         return 0;

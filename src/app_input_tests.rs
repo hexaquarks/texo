@@ -695,6 +695,47 @@ fn chat_link_opens_only_on_click_after_the_assistant_reply_is_drawn() -> anyhow:
     );
     assert_eq!(app.session.status, format!("Opened chat link: {url}"));
 
+    app.session.status.clear();
+    app.handle_event(Event::Paste("Unsent draft".into()), area);
+    let select_all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::SUPER);
+    app.handle_event(Event::Key(select_all), area);
+    assert!(app.session.assistant.input.is_selecting());
+
+    terminal.draw(|frame| app.draw(frame))?;
+    pane_mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        link.x,
+        link.y,
+        area,
+    );
+    let end = link.x + "license".len() as u16;
+    pane_mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        end,
+        link.y,
+        area,
+    );
+    pane_mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        end,
+        link.y,
+        area,
+    );
+
+    assert!(app.session.status.is_empty());
+    assert!(!app.session.assistant.input.is_selecting());
+    assert_eq!(app.session.assistant.take_copied_text(), "license");
+
+    for copy in chat_copy_keys() {
+        app.handle_event(Event::Key(copy), area);
+        assert_eq!(app.session.assistant.take_copied_text(), "license");
+    }
+
+    app.handle_event(Event::Paste(" stays".into()), area);
+    assert_eq!(app.session.assistant.input.lines(), &["Unsent draft stays"]);
     Ok(())
 }
 
@@ -920,6 +961,112 @@ fn ctrl_c_clears_the_multiline_chat_draft_and_keeps_focus() -> anyhow::Result<()
     Ok(())
 }
 
+fn chat_copy_keys() -> [KeyEvent; 4] {
+    [
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER),
+        KeyEvent::new(
+            KeyCode::Char('C'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ),
+        KeyEvent::new(KeyCode::Insert, KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ]
+}
+
+#[test]
+fn chat_copy_shortcuts_preserve_multiline_drafts_and_ignore_empty_ranges() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    let draft = "First line\n李e\u{301}";
+    app.focus = Focus::Assistant;
+    app.handle_event(Event::Paste(draft.into()), area);
+
+    for copy in chat_copy_keys() {
+        let select_all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        app.handle_event(Event::Key(select_all), area);
+        app.handle_event(Event::Key(copy), area);
+        assert_eq!(app.session.assistant.take_copied_text(), draft);
+        assert_eq!(app.session.assistant.input.lines().join("\n"), draft);
+    }
+
+    let left = KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT);
+    let right = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let command_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER);
+    app.handle_event(Event::Key(left), area);
+    app.handle_event(Event::Key(command_c), area);
+    assert_eq!(app.session.assistant.take_copied_text(), "e\u{301}");
+
+    app.handle_event(Event::Key(left), area);
+    app.handle_event(Event::Key(right), area);
+    app.handle_event(Event::Key(command_c), area);
+    assert_eq!(app.session.assistant.input.lines().join("\n"), draft);
+    assert!(app.session.assistant.take_copied_text().is_empty());
+    Ok(())
+}
+
+#[test]
+fn draft_selection_keeps_accents_and_existing_line_shortcuts() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    app.focus = Focus::Assistant;
+    app.handle_event(Event::Paste("one two e\u{301}".into()), area);
+
+    let left = |modifiers| Event::Key(KeyEvent::new(KeyCode::Left, modifiers));
+    let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER);
+    app.handle_event(left(KeyModifiers::NONE), area);
+    app.handle_event(left(KeyModifiers::SHIFT), area);
+    app.handle_event(Event::Key(copy), area);
+    assert_eq!(app.session.assistant.take_copied_text(), "e\u{301}");
+
+    app.handle_event(Event::Paste("three".into()), area);
+    let line = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT;
+    app.handle_event(left(line), area);
+    app.handle_event(Event::Key(copy), area);
+    assert_eq!(app.session.assistant.take_copied_text(), "one two three");
+    Ok(())
+}
+
+#[test]
+fn shift_left_across_newline_leaves_the_previous_grapheme_intact() -> anyhow::Result<()> {
+    let (_directory, mut app) = application()?;
+    let area = Rect::new(0, 0, 120, 35);
+    app.focus = Focus::Assistant;
+    app.handle_event(Event::Paste("e\u{301}\nx".into()), area);
+
+    let home = KeyEvent::new(KeyCode::Home, KeyModifiers::NONE);
+    let select_left = KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT);
+    app.handle_event(Event::Key(home), area);
+    app.handle_event(Event::Key(select_left), area);
+    app.handle_event(Event::Paste("!".into()), area);
+
+    assert_eq!(app.session.assistant.input.lines(), &["e\u{301}!x"]);
+    Ok(())
+}
+
+#[test]
+fn plain_arrows_and_escape_collapse_draft_selection() -> anyhow::Result<()> {
+    let area = Rect::new(0, 0, 120, 35);
+    for (code, expected) in [
+        (KeyCode::Esc, "a!bc"),
+        (KeyCode::Left, "a!bc"),
+        (KeyCode::Right, "abc!"),
+    ] {
+        let (_directory, mut app) = application()?;
+        app.focus = Focus::Assistant;
+        app.handle_event(Event::Paste("abc".into()), area);
+
+        let select_left = KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT);
+        app.handle_event(Event::Key(select_left), area);
+        app.handle_event(Event::Key(select_left), area);
+
+        let collapse = KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_event(Event::Key(collapse), area);
+        app.handle_event(Event::Paste("!".into()), area);
+        assert_eq!(app.session.assistant.input.lines(), &[expected], "{code:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn ctrl_c_copies_the_composer_selection_before_clearing() -> anyhow::Result<()> {
     let (_directory, mut app) = application()?;
@@ -937,6 +1084,7 @@ fn ctrl_c_copies_the_composer_selection_before_clearing() -> anyhow::Result<()> 
         app.session.assistant.input.lines(),
         &["First line", "Second line"]
     );
+    assert_eq!(app.session.assistant.take_copied_text(), "Second line");
     assert_eq!(app.session.assistant.input.yank_text(), "Second line");
 
     let mut repeat = copy;

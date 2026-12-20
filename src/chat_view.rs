@@ -3,7 +3,7 @@ use std::time::Duration;
 use ratatui::{
     Frame,
     buffer::Buffer,
-    crossterm::event::MouseEvent,
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
@@ -11,12 +11,13 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea};
 use texo::{auth::Provider, theme};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::hover::Hover;
 
 use super::{
     Assistant, CHAT_COMMANDS, TranscriptGesture,
-    chat_transcript::{pending_marker, transcript_rows},
+    chat_transcript::{grapheme_width, pending_marker, transcript_rows},
 };
 
 const MIN_INPUT_HEIGHT: u16 = 3;
@@ -145,16 +146,115 @@ impl Assistant {
             return false;
         }
 
+        self.transcript.clear_selection();
+        self.input.cancel_selection();
+        self.move_input_cursor(content, position);
+        self.input_drag = Some(content);
+        true
+    }
+
+    fn move_input_cursor(&mut self, content: Rect, position: Position) {
         let (scroll_row, scroll_column) = self.input.scroll_offset();
+        let row = position.y.clamp(content.y, content.bottom() - 1);
+        let column = position.x.clamp(content.x, content.right());
         let display_row = usize::from(scroll_row) + usize::from(row - content.y);
         let display_column = usize::from(scroll_column) + usize::from(column - content.x);
-        let position = self.input.screen_to_data(display_row, display_column);
-        self.input.cancel_selection();
+
+        // Use TextArea's wrap boundaries, but count cells as rendered. Joined emoji
+        // occupy fewer cells than the sum of their individual characters.
+        let start = self.input.screen_to_data(display_row, 0);
+        let end = self.input.screen_to_data(display_row, usize::MAX);
+        let tab = usize::from(self.input.tab_length()).max(1);
+        let mut offset = 0;
+        let mut cell = 0;
+
+        for grapheme in self.input.lines()[start.0].graphemes(true) {
+            let next = offset + grapheme.chars().count();
+            if next <= start.1 {
+                offset = next;
+                continue;
+            }
+
+            let width = if grapheme == "\t" {
+                tab - cell % tab
+            } else {
+                grapheme_width(grapheme)
+            };
+            if offset >= end.1 || cell + width > display_column {
+                break;
+            }
+
+            cell += width;
+            offset = next;
+        }
+
+        self.jump_to_boundary(start.0, offset);
+    }
+
+    // TextArea counts characters. A cell boundary can land before a combining mark.
+    fn jump_to_grapheme(&mut self, row: usize, column: usize, backwards: bool) {
+        let mut boundary = 0;
+        for grapheme in self.input.lines()[row].graphemes(true) {
+            if boundary >= column {
+                break;
+            }
+
+            let next = boundary + grapheme.chars().count();
+            if backwards && next > column {
+                break;
+            }
+            boundary = next;
+        }
+
+        self.jump_to_boundary(row, boundary);
+    }
+
+    fn jump_to_boundary(&mut self, row: usize, boundary: usize) {
+        if self.input.cursor() == (row, boundary) {
+            return;
+        }
+
         self.input.move_cursor(CursorMove::Jump(
-            u16::try_from(position.0).unwrap_or(u16::MAX),
-            u16::try_from(position.1).unwrap_or(u16::MAX),
+            u16::try_from(row).unwrap_or(u16::MAX),
+            u16::try_from(boundary).unwrap_or(u16::MAX),
         ));
+    }
+
+    pub fn drag_input_selection(&mut self, mouse: MouseEvent) -> bool {
+        let Some(content) = self.input_drag else {
+            return false;
+        };
+        let released = mouse.kind == MouseEventKind::Up(MouseButton::Left);
+        if !released && mouse.kind != MouseEventKind::Drag(MouseButton::Left) {
+            return false;
+        }
+
+        if !self.input.is_selecting() {
+            self.input.start_selection();
+        }
+        self.move_input_cursor(content, Position::new(mouse.column, mouse.row));
+        self.cancel_empty_selection();
+
+        if released {
+            self.input_drag = None;
+            if self.input.is_selecting() {
+                // TextArea::copy consumes the selection. Keep the live draft ready for replacement.
+                let mut selected = self.input.clone();
+                selected.copy();
+                self.transcript.copy(selected.yank_text());
+            }
+        }
         true
+    }
+
+    fn cancel_empty_selection(&mut self) {
+        if self
+            .input
+            .selection_range()
+            .is_some_and(|(start, end)| start == end)
+        {
+            self.input.cancel_selection();
+        }
     }
 
     fn input_hit_area(&self, area: Rect) -> Rect {
@@ -162,6 +262,8 @@ impl Assistant {
     }
 
     pub fn begin_transcript_selection(&mut self, position: Position, extend: bool) {
+        self.input.cancel_selection();
+        self.input_drag = None;
         self.transcript.begin_drag(&self.messages, position, extend);
     }
 
@@ -169,7 +271,8 @@ impl Assistant {
         self.transcript.handle_drag(&self.messages, mouse)
     }
 
-    pub fn end_transcript_drag(&mut self) {
+    pub fn end_chat_drag(&mut self) {
+        self.input_drag = None;
         self.transcript.end_drag();
     }
 
@@ -177,8 +280,104 @@ impl Assistant {
         self.transcript.clear_selection();
     }
 
-    pub fn copy_transcript_selection(&mut self) -> bool {
-        self.transcript.copy(&self.messages)
+    pub fn clear_chat_selection(&mut self) {
+        self.input_drag = None;
+        self.input.cancel_selection();
+        self.transcript.clear_selection();
+    }
+
+    pub fn copy_chat_selection(&mut self) -> bool {
+        let text = if let Some(text) = self.transcript.selected_text(&self.messages) {
+            text
+        } else if self.input.is_selecting() && !self.permission_pending() {
+            self.input.copy();
+            self.input.yank_text()
+        } else {
+            return false;
+        };
+
+        self.transcript.copy(text);
+        true
+    }
+
+    #[cfg(test)]
+    pub fn take_copied_text(&mut self) -> String {
+        self.transcript.take_copied_text()
+    }
+
+    pub fn select_input(&mut self, mut key: KeyEvent) -> bool {
+        if self.permission_pending() {
+            return false;
+        }
+
+        if matches!(key.code, KeyCode::Char('a' | 'A'))
+            && matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER)
+        {
+            self.select_entire_draft();
+            self.cancel_empty_selection();
+            return true;
+        }
+
+        if key.modifiers.is_empty()
+            && let Some((start, end)) = self.input.selection_range()
+        {
+            let edge = match key.code {
+                KeyCode::Esc => {
+                    self.input.cancel_selection();
+                    return false; // Escape must still cancel a running request.
+                }
+                KeyCode::Left => start,
+                KeyCode::Right => end,
+                _ => return false,
+            };
+
+            self.input.cancel_selection();
+            self.jump_to_boundary(edge.0, edge.1);
+            return true;
+        }
+
+        if !key.modifiers.contains(KeyModifiers::SHIFT)
+            || !matches!(
+                key.code,
+                KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Home
+                    | KeyCode::End
+            )
+        {
+            return false;
+        }
+
+        if key.modifiers.contains(KeyModifiers::SUPER) {
+            key.code = match key.code {
+                KeyCode::Left => KeyCode::Home,
+                KeyCode::Right => KeyCode::End,
+                other => other,
+            };
+        } else if key.modifiers == (KeyModifiers::ALT | KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Left | KeyCode::Right)
+        {
+            key.modifiers = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        }
+
+        // Plain cursor movement can leave the anchor inside a grapheme.
+        if !self.input.is_selecting() {
+            let anchor = self.input.cursor();
+            let forward = matches!(key.code, KeyCode::Right | KeyCode::Down | KeyCode::End);
+            self.jump_to_grapheme(anchor.0, anchor.1, forward);
+        }
+
+        let previous = self.input.cursor();
+        self.input.input(key);
+        let cursor = self.input.cursor();
+
+        // Crossing a newline lands after the previous line's final grapheme.
+        let backwards = cursor.0 == previous.0 && cursor.1 < previous.1;
+        self.jump_to_grapheme(cursor.0, cursor.1, backwards);
+        self.cancel_empty_selection();
+        true
     }
 
     pub fn maximize_button(area: Rect, maximized: bool, prefix: &str) -> Rect {
@@ -316,7 +515,7 @@ impl Assistant {
         }
 
         let [input, model] = composer_rows(composer);
-        let surface = hover.surface(self.input_hit_area(area), theme.button, theme);
+        let surface = theme.button;
         let input_style = theme.on(theme.foreground, surface);
 
         frame.render_widget(Block::default().style(input_style), input);
@@ -325,11 +524,12 @@ impl Assistant {
         self.input.set_placeholder_style(theme.muted_on(surface));
         self.input.set_selection_style(theme.input_selection());
         self.input.set_block(input_block().style(input_style));
-        self.input.set_cursor_style(if focused {
-            Style::default().add_modifier(Modifier::REVERSED)
-        } else {
-            Style::default()
-        });
+        self.input
+            .set_cursor_style(if focused && !self.input.is_selecting() {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            });
         frame.render_widget(&self.input, input);
         let prompt = Rect::new(input.x + 1, input.y + 1, PROMPT_WIDTH, 1);
         frame.render_widget(
@@ -470,7 +670,7 @@ impl Assistant {
             );
         }
 
-        if !focused || self.messages.is_empty() || area.is_empty() {
+        if !focused || area.is_empty() {
             return;
         }
 

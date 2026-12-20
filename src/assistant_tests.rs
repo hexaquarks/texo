@@ -682,6 +682,54 @@ fn wrapped_composer_clicks_and_navigation_follow_visual_rows() {
 }
 
 #[test]
+fn reverse_draft_drag_preserves_graphemes_and_only_explicit_newlines() {
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
+    };
+
+    let area = Rect::new(0, 0, 60, 24);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    let mut assistant = Assistant::new();
+    let selection = format!("{}\n李e\u{301}", "界".repeat(40));
+    assistant.input.insert_str(format!("Skip {selection} tail"));
+
+    terminal
+        .draw(|frame| {
+            assistant.draw(
+                frame,
+                area,
+                true,
+                false,
+                "Ctrl+x",
+                false,
+                true,
+                Default::default(),
+                &theme::TEXO,
+            );
+        })
+        .unwrap();
+
+    let content = composer_content(&assistant, area);
+    assert!(content.height >= 3);
+    let end = content.x + 3;
+    assert!(assistant.click(area, end, content.bottom() - 1));
+    assert!(assistant.drag_input_selection(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: content.x + "Skip ".len() as u16,
+        row: content.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+
+    assert_eq!(assistant.take_copied_text(), selection);
+    assert!(assistant.input.is_selecting());
+
+    assistant.input.insert_str("replacement");
+    assert_eq!(assistant.input.lines(), &["Skip replacement tail"]);
+}
+
+#[test]
 fn composer_preserves_explicit_newlines_and_shrinks_after_clear() {
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -780,7 +828,7 @@ fn maximize_hitbox_matches_the_rendered_shortcut_and_action() {
 }
 
 #[test]
-fn composer_hover_uses_one_surface_across_prompt_text_and_padding() -> anyhow::Result<()> {
+fn hovering_the_composer_keeps_its_background() -> anyhow::Result<()> {
     use crate::hover::Hover;
     use ratatui::{Terminal, backend::TestBackend, layout::Position};
 
@@ -816,10 +864,67 @@ fn composer_hover_uses_one_surface_across_prompt_text_and_padding() -> anyhow::R
         draw(&mut terminal, Hover::at(text))?;
         let buffer = terminal.backend().buffer();
 
-        assert_ne!(buffer[padding].bg, idle, "{}", name.label());
+        assert_eq!(buffer[padding].bg, idle, "{}", name.label());
         assert_eq!(buffer[prompt].bg, buffer[padding].bg, "{}", name.label());
         assert_eq!(buffer[text].bg, buffer[padding].bg, "{}", name.label());
     }
 
     Ok(())
+}
+
+#[test]
+fn draft_drag_after_emoji_and_control_characters_uses_visible_cells() {
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
+    };
+
+    let area = Rect::new(0, 0, 60, 24);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    let mut assistant = Assistant::new();
+    assistant.input.insert_str("👩‍💻\u{c}xyz");
+    terminal
+        .draw(|frame| {
+            assistant.draw(
+                frame,
+                area,
+                true,
+                false,
+                "Ctrl+x",
+                false,
+                true,
+                Default::default(),
+                &theme::TEXO,
+            );
+        })
+        .unwrap();
+
+    let content = composer_content(&assistant, area);
+    let x = content.x + 2;
+    assert_eq!(terminal.backend().buffer()[(x, content.y)].symbol(), "x");
+    assert!(assistant.click(area, x, content.y));
+    assert!(assistant.drag_input_selection(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: x + 3,
+        row: content.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+
+    assert_eq!(assistant.take_copied_text(), "xyz");
+    assistant.input.insert_str("!");
+    assert_eq!(assistant.input.lines(), &["👩‍💻\u{c}!"]);
+}
+
+#[test]
+fn select_all_includes_text_beyond_the_cursor_jump_limit() {
+    let mut assistant = Assistant::new();
+    let draft = "a".repeat(usize::from(u16::MAX) + 1);
+    assistant.input.insert_str(draft);
+
+    let select_all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    assert!(assistant.select_input(select_all));
+    assistant.input.insert_str("!");
+
+    assert_eq!(assistant.input.lines(), &["!"]);
 }

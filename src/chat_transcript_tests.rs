@@ -3,6 +3,20 @@ use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers};
 use super::*;
 use crate::assistant::Assistant;
 
+#[derive(Default)]
+pub(super) struct MemoryClipboard(String);
+
+impl ClipboardAccess for MemoryClipboard {
+    fn read(&mut self) -> anyhow::Result<String> {
+        Ok(self.0.clone())
+    }
+
+    fn write(&mut self, text: String) -> anyhow::Result<()> {
+        self.0 = text;
+        Ok(())
+    }
+}
+
 fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     MouseEvent {
         kind,
@@ -34,12 +48,15 @@ fn reverse_selection_copies_original_wrapped_unicode_reply() {
         assistant.drag_transcript_selection(mouse(MouseEventKind::Drag(MouseButton::Left), 1, 0)),
         TranscriptGesture::Selection
     ));
+    assert!(assistant.take_copied_text().is_empty());
+
     assert!(matches!(
         assistant.drag_transcript_selection(mouse(MouseEventKind::Up(MouseButton::Left), 1, 0)),
         TranscriptGesture::Selection
     ));
     draw(&mut assistant, &mut terminal);
 
+    assert_eq!(assistant.take_copied_text(), "repeat   repeat\n李e\u{301}");
     let text = assistant.transcript.selected_text(&assistant.messages);
     assert_eq!(text.as_deref(), Some("repeat   repeat\n李e\u{301}"));
 
@@ -413,4 +430,28 @@ fn styled_unicode_wraps_as_whole_graphemes_and_remains_copyable() {
 
     let copied = assistant.transcript.selected_text(&assistant.messages);
     assert_eq!(copied.as_deref(), Some("e\u{301}"));
+}
+
+#[test]
+fn a_reply_arriving_during_a_click_does_not_copy_history() {
+    let mut assistant = Assistant::new();
+    assistant.notice("Old reply".into(), MessageKind::Reply);
+    let mut terminal = Terminal::new(TestBackend::new(16, 3)).unwrap();
+    draw(&mut assistant, &mut terminal);
+
+    let click = Position::new(3, 0);
+    assistant.begin_transcript_selection(click, false);
+    assistant.notice(
+        "New reply\nsecond line\nthird line".into(),
+        MessageKind::Reply,
+    );
+    draw(&mut assistant, &mut terminal);
+    assistant.drag_transcript_selection(mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        click.x,
+        click.y,
+    ));
+
+    assert!(assistant.take_copied_text().is_empty());
+    assert!(!assistant.transcript.has_selection());
 }
